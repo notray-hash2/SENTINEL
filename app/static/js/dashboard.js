@@ -582,14 +582,20 @@ function renderTechniqueTable(techniques) {
         // using their vocabulary: the reader can check the claim rather than
         // taking this project's word for it.
         const techCell = createEl('td', ['small'], '', row);
-        const link = createEl('a', ['mono', 'tech-link'], entry.technique_id, techCell);
-        link.href = entry.technique_url;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.title = entry.rationale;
-        createEl('div', ['tech-name'], entry.technique_name, techCell);
+        if (entry.technique_id) {
+            const link = createEl(
+                'a', ['mono', 'tech-link'], entry.technique_id, techCell
+            );
+            link.href = entry.technique_url;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.title = entry.rationale;
+            createEl('div', ['tech-name'], entry.technique_name, techCell);
+        } else {
+            createEl('span', ['text-muted'], 'Not mapped', techCell);
+        }
 
-        createEl('td', ['small'], entry.tactic, row);
+        createEl('td', ['small'], entry.tactic || '—', row);
 
         const count = createEl('td', ['text-end', 'fw-semibold'],
             String(entry.alerts), row);

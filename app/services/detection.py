@@ -10,9 +10,11 @@ project proposal:
     R-03  Threat IP Match Rule       source IP is BANNED in the registry
     R-04  Multiple Host Attempt Rule same source IP attacking several hosts
 
-Later rules extend the same engine to post-compromise and physical activity:
-up to R-09 (an external storage device connected to a monitored machine) and
-R-10 (a file under integrity monitoring stopped matching its baseline).
+Later rules extend the same engine to post-compromise, physical activity, and
+application events: R-09/R-10 cover removable media and file integrity; R-11
+detects distributed failures against one account, R-12 identifies HTTP request
+bursts, and R-13 surfaces an application's suspicious-request signal without
+inferring a specific exploit.
 
 The engine runs over Event rows that are already stored in the database, so
 rules can be re-applied at any time without re-collecting logs. Every alert is
@@ -22,6 +24,8 @@ and will not flood the dashboard with duplicates.
 """
 from collections import defaultdict
 from datetime import timedelta
+import ipaddress
+import re
 
 from flask import current_app
 
@@ -42,6 +46,9 @@ from app.models import (
     EVT_FILE_DELETED,
     EVT_FILE_MODIFIED,
     EVT_USB_DEVICE_CONNECTED,
+    EVT_HTTP_ERROR,
+    EVT_HTTP_REQUEST,
+    EVT_SUSPICIOUS_REQUEST,
     IP_BANNED,
     IP_TRUSTED,
     IP_UNKNOWN,
@@ -58,6 +65,12 @@ NON_ROUTABLE_MARKERS = {'LOCAL', 'LOCAL_CONSOLE', '-', '', None}
 DEFAULT_FAILED_LOGIN_THRESHOLD = 5
 DEFAULT_FAILED_LOGIN_WINDOW_MINUTES = 10
 DEFAULT_MULTI_HOST_THRESHOLD = 2
+INTERNAL_SOURCE_NETWORKS = (
+    ipaddress.ip_network('10.0.0.0/8'),
+    ipaddress.ip_network('172.16.0.0/12'),
+    ipaddress.ip_network('192.168.0.0/16'),
+    ipaddress.ip_network('fc00::/7'),
+)
 
 
 class RuleResult:
@@ -73,7 +86,7 @@ class RuleResult:
 
 
 class DetectionEngine:
-    """Applies the R-01..R-10 rules to stored events and writes Alert rows."""
+    """Applies the R-01..R-13 rules to stored events and writes Alert rows."""
 
     # ------------------------------------------------------------------
     # Public entry point
@@ -123,6 +136,9 @@ class DetectionEngine:
         candidates.extend(DetectionEngine.rule_08_lockout(events))
         candidates.extend(DetectionEngine.rule_09_external_device(events))
         candidates.extend(DetectionEngine.rule_10_file_integrity(events))
+        candidates.extend(DetectionEngine.rule_11_account_failure_burst(events))
+        candidates.extend(DetectionEngine.rule_12_http_request_burst(events))
+        candidates.extend(DetectionEngine.rule_13_reported_suspicious_request(events))
 
         return DetectionEngine._persist(candidates)
 
@@ -133,8 +149,9 @@ class DetectionEngine:
     @staticmethod
     def rule_01_failed_login(events):
         """
-        Group authentication failures by (host, source, username) and raise an
-        alert when the count reaches the threshold inside the time window.
+        Group authentication failures by (host, application, source, username)
+        and raise an alert when the count reaches the threshold inside the
+        time window.
 
         A sliding window is used so that a slow trickle of failures spread over
         hours does not trigger, but a burst does.
@@ -169,10 +186,12 @@ class DetectionEngine:
             # None and with an empty string are not counted as two separate
             # attackers of one attempt each.
             source = event.source_ip or 'LOCAL_CONSOLE'
-            groups[(event.host_id, source, event.username)].append(event)
+            groups[
+                (event.host_id, event.integration_id, source, event.username)
+            ].append(event)
 
         results = []
-        for (host_id, source_ip, username), group in groups.items():
+        for (host_id, _, source_ip, username), group in groups.items():
             group.sort(key=lambda e: e.timestamp)
 
             start = 0
@@ -206,6 +225,157 @@ class DetectionEngine:
                 # One alert per burst: stop scanning this group once it fires.
                 break
 
+        return results
+
+    # ------------------------------------------------------------------
+    # R-11: one account receives failures from multiple source addresses
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def rule_11_account_failure_burst(events):
+        """Detect public or internal distributed failures as separate signals."""
+        threshold = _config(
+            'DETECTION_FAILED_LOGIN_THRESHOLD', DEFAULT_FAILED_LOGIN_THRESHOLD
+        )
+        window = timedelta(
+            minutes=_config(
+                'DETECTION_FAILED_LOGIN_WINDOW_MINUTES',
+                DEFAULT_FAILED_LOGIN_WINDOW_MINUTES,
+            )
+        )
+        groups = defaultdict(list)
+        for event in events:
+            if event.event_type not in FAILURE_EVENT_TYPES or not event.username:
+                continue
+            address_scope = _failure_address_scope(event.source_ip)
+            if address_scope is None:
+                continue
+            groups[
+                (event.host_id, event.integration_id, event.username, address_scope)
+            ].append(event)
+
+        results = []
+        for (_, _, username, address_scope), group in groups.items():
+            group.sort(key=lambda event: event.timestamp)
+            start = 0
+            for end, anchor in enumerate(group):
+                while group[end].timestamp - group[start].timestamp > window:
+                    start += 1
+                window_events = group[start:end + 1]
+                source_ips = {
+                    _normalized_ip_address(event.source_ip)
+                    for event in window_events
+                }
+                if len(window_events) < threshold or len(source_ips) < 2:
+                    continue
+                is_public = address_scope == 'PUBLIC'
+                results.append(RuleResult(
+                    rule_id='R-11',
+                    event=anchor,
+                    severity=SEVERITY_HIGH if is_public else SEVERITY_MEDIUM,
+                    alert_type=(
+                        'DISTRIBUTED_ACCOUNT_FAILURES' if is_public
+                        else 'INTERNAL_DISTRIBUTED_ACCOUNT_FAILURES'
+                    ),
+                    message=(
+                        f"Account '{username}' received {len(window_events)} failed "
+                        f"login attempts from {len(source_ips)} "
+                        f"{'public' if is_public else 'internal'} source addresses "
+                        f"within {int(window.total_seconds() // 60)} minutes."
+                    ),
+                ))
+                break
+        return results
+
+    # ------------------------------------------------------------------
+    # R-12: high HTTP request volume from one source
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def rule_12_http_request_burst(events):
+        """Detect bursts for one application, source, request type, method, and path."""
+        threshold = max(_config('DETECTION_HTTP_REQUEST_THRESHOLD', 60), 1)
+        window = timedelta(
+            seconds=max(_config('DETECTION_HTTP_REQUEST_WINDOW_SECONDS', 60), 1)
+        )
+        groups = defaultdict(list)
+        for event in events:
+            if event.event_type not in (EVT_HTTP_REQUEST, EVT_HTTP_ERROR):
+                continue
+            if not isinstance(event.http_method, str):
+                continue
+            method = event.http_method.strip().upper()
+            if not re.fullmatch(r'[A-Z]{1,16}', method):
+                continue
+            path = _normalize_http_path(event.request_path)
+            if path is None or not _is_ip_address(event.source_ip):
+                continue
+            source_ip = _normalized_ip_address(event.source_ip)
+            groups[(
+                event.host_id,
+                event.integration_id,
+                source_ip,
+                event.event_type,
+                method,
+                path,
+            )].append(event)
+
+        results = []
+        for (_, _, source_ip, event_type, method, path), group in groups.items():
+            group.sort(key=lambda event: event.timestamp)
+            start = 0
+            in_burst = False
+            for end, anchor in enumerate(group):
+                while group[end].timestamp - group[start].timestamp > window:
+                    start += 1
+                count = end - start + 1
+                if count < threshold:
+                    in_burst = False
+                    continue
+                if in_burst:
+                    continue
+                results.append(RuleResult(
+                    rule_id='R-12',
+                    event=anchor,
+                    severity=SEVERITY_MEDIUM,
+                    alert_type='HTTP_REQUEST_BURST',
+                    message=(
+                        f"{count} {event_type} events for {method} {path} "
+                        f"from {source_ip} within "
+                        f"{int(window.total_seconds())} seconds. Review for "
+                        f"unexpected automation or abusive traffic."
+                    ),
+                ))
+                in_burst = True
+        return results
+
+    # ------------------------------------------------------------------
+    # R-13: an application reports a suspicious request
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def rule_13_reported_suspicious_request(events):
+        """Surface the application's own signal without inferring an attack type."""
+        results = []
+        for event in events:
+            if event.event_type != EVT_SUSPICIOUS_REQUEST:
+                continue
+            application = (
+                event.integration.name if event.integration
+                else event.host.hostname if event.host
+                else 'A monitored application'
+            )
+            results.append(RuleResult(
+                rule_id='R-13',
+                event=event,
+                severity=SEVERITY_MEDIUM,
+                alert_type='APPLICATION_REPORTED_SUSPICIOUS_REQUEST',
+                message=(
+                    f"{application} reported a suspicious request to "
+                    f"{event.request_path or 'an unspecified path'}. "
+                    f"Review the application evidence."
+                ),
+            ))
         return results
 
     # ------------------------------------------------------------------
@@ -585,7 +755,6 @@ class DetectionEngine:
             entry.hit_count = count
             entry.last_seen = last_seen[ip_address]
 
-        db.session.commit()
 
     # ------------------------------------------------------------------
     # Persistence and de-duplication
@@ -600,7 +769,7 @@ class DetectionEngine:
         counts = {
             'R-01': 0, 'R-02': 0, 'R-03': 0, 'R-04': 0,
             'R-05': 0, 'R-06': 0, 'R-07': 0, 'R-08': 0,
-            'R-09': 0, 'R-10': 0,
+            'R-09': 0, 'R-10': 0, 'R-11': 0, 'R-12': 0, 'R-13': 0,
         }
 
         if not candidates:
@@ -643,7 +812,6 @@ class DetectionEngine:
             already.add(key)
             counts[candidate.rule_id] += 1
 
-        db.session.commit()
         counts['total'] = sum(
             counts[rule] for rule in counts if rule.startswith('R-')
         )
@@ -653,6 +821,56 @@ class DetectionEngine:
 def _is_non_routable(source_ip):
     """True for local/console markers that should never raise a remote-attacker alert."""
     return source_ip in NON_ROUTABLE_MARKERS
+
+
+def _is_ip_address(source_ip):
+    """Require an actual address for source-count and request-rate correlations."""
+    if not isinstance(source_ip, str) or _is_non_routable(source_ip):
+        return False
+    try:
+        ipaddress.ip_address(source_ip.strip())
+    except (ValueError, TypeError):
+        return False
+    return True
+
+
+def _failure_address_scope(source_ip):
+    """Classify usable sources without mixing public and private networks."""
+    if not isinstance(source_ip, str) or not source_ip.strip():
+        return None
+    try:
+        address = ipaddress.ip_address(source_ip.strip())
+    except (ValueError, TypeError):
+        return None
+
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    if address.is_global:
+        return 'PUBLIC'
+    if any(
+            address.version == network.version and address in network
+            for network in INTERNAL_SOURCE_NETWORKS):
+        return 'INTERNAL'
+    return None
+
+
+def _normalized_ip_address(source_ip):
+    address = ipaddress.ip_address(source_ip.strip())
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return str(address)
+
+
+def _normalize_http_path(path):
+    """Normalize only separator/trailing-slash variants; preserve case and segments."""
+    if (not isinstance(path, str) or not path.startswith('/')
+            or '?' in path or '#' in path
+            or any(ord(character) < 32 or ord(character) == 127 for character in path)):
+        return None
+    normalized = re.sub(r'/+', '/', path)
+    if len(normalized) > 1:
+        normalized = normalized.rstrip('/')
+    return normalized or '/'
 
 
 def _describe_source(source_ip):

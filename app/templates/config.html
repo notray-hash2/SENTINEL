@@ -165,10 +165,100 @@
             </div>
         </div>
 
+        <!-- ================= EXTERNAL INTEGRATIONS ================= -->
+        <div class="d-flex justify-content-between align-items-center mt-5 mb-3">
+            <h4 class="mb-0">Integration Management</h4>
+            <button id="createIntegrationBtn" class="btn btn-primary btn-sm" type="button">
+                Create Integration
+            </button>
+        </div>
+        <div class="panel">
+            <div class="panel-head">
+                <h6 class="panel-title">External integrations</h6>
+                <button id="refreshIntegrationsBtn" class="btn btn-sm btn-outline-light py-0" type="button">
+                    Refresh
+                </button>
+            </div>
+            <div class="panel-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 small">
+                        <thead>
+                            <tr>
+                                <th scope="col">Integration name</th>
+                                <th scope="col">Associated host</th>
+                                <th scope="col">Credential prefix</th>
+                                <th scope="col">Status</th>
+                                <th scope="col">Created</th>
+                                <th scope="col">Last used</th>
+                                <th scope="col">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="integrationsTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
     </div>
 </section>
 
 <!-- ================= MODALS ================= -->
+<div class="modal fade" id="createIntegrationModal" tabindex="-1" aria-labelledby="createIntegrationTitle" aria-hidden="true">
+    <div class="modal-dialog">
+        <form class="modal-content" id="createIntegrationForm">
+            <div class="modal-header">
+                <h5 class="modal-title" id="createIntegrationTitle">Create Integration</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label" for="integrationName">Integration name</label>
+                    <input type="text" id="integrationName" class="form-control" maxlength="100" required>
+                </div>
+                <div>
+                    <label class="form-label" for="integrationHost">Monitored host</label>
+                    <select id="integrationHost" class="form-select" required>
+                        <option value="">Select a host</option>
+                    </select>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" id="submitIntegrationBtn" class="btn btn-primary">Create</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="integrationCredentialModal" tabindex="-1" aria-labelledby="integrationCredentialTitle" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="integrationCredentialTitle">Integration credential</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-warning" role="alert">
+                    This credential is shown only once. Copy it now and store it securely;
+                    it cannot be retrieved again.
+                </div>
+                <label class="form-label" for="integrationCredential">Credential</label>
+                <div class="input-group">
+                    <input id="integrationCredential" type="text" class="form-control font-monospace"
+                           readonly autocomplete="off" spellcheck="false">
+                    <button id="copyIntegrationCredentialBtn" class="btn btn-outline-secondary" type="button">
+                        Copy
+                    </button>
+                </div>
+                <div id="credentialCopyStatus" class="form-text" aria-live="polite"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-primary" data-bs-dismiss="modal">Done</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="modal fade" id="editHostModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">

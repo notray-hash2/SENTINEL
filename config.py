@@ -1,11 +1,229 @@
 import os
+import ssl
 from pathlib import Path
 
 from dotenv import load_dotenv
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError
 
 load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent
+
+
+def _normalize_mysql_url(value, variable_name):
+    try:
+        url = make_url(value)
+    except (ArgumentError, ValueError):
+        raise RuntimeError(
+            f'{variable_name} is not a valid database URL. '
+            'Percent-encode reserved characters in URL credentials.'
+        ) from None
+
+    if url.get_backend_name() != 'mysql':
+        raise RuntimeError(f'{variable_name} must contain a MySQL URL.')
+
+    return url.set(drivername='mysql+pymysql').render_as_string(
+        hide_password=False
+    )
+
+
+def _render_alembic_url(url):
+    return url.render_as_string(hide_password=True).replace('%', '%%')
+
+
+def validate_production_database_uri(uri):
+    """Require a complete MySQL URL for production application startup."""
+    try:
+        url = make_url(uri)
+    except (ArgumentError, TypeError, ValueError):
+        raise RuntimeError(
+            'Production requires a valid MySQL database configuration.'
+        ) from None
+
+    if url.get_backend_name() != 'mysql':
+        raise RuntimeError(
+            'Production requires MySQL; configure MYSQL_URL or the MYSQL* '
+            'connection variables.'
+        )
+
+    if not all((url.host, url.username, url.password, url.database)):
+        raise RuntimeError(
+            'Production MySQL configuration is incomplete; provide a host, '
+            'username, password, and database.'
+        )
+
+
+def _mysql_engine_options(environ):
+    options = {
+        'pool_pre_ping': True,
+        'pool_recycle': 300,
+        'pool_size': 5,
+        'max_overflow': 2,
+        'pool_timeout': 30,
+    }
+
+    ssl_mode = (environ.get('MYSQL_SSL_MODE') or 'disabled').strip().lower()
+    valid_ssl_modes = {'disabled', 'required', 'verify_ca', 'verify_identity'}
+    if ssl_mode not in valid_ssl_modes:
+        raise RuntimeError(
+            'MYSQL_SSL_MODE must be disabled, required, verify_ca, '
+            'or verify_identity.'
+        )
+
+    ca = (environ.get('MYSQL_SSL_CA') or '').strip()
+    cert = (environ.get('MYSQL_SSL_CERT') or '').strip()
+    key = (environ.get('MYSQL_SSL_KEY') or '').strip()
+    if bool(cert) != bool(key):
+        raise RuntimeError(
+            'MYSQL_SSL_CERT and MYSQL_SSL_KEY must be configured together.'
+        )
+    if ssl_mode == 'disabled' and (ca or cert or key):
+        raise RuntimeError(
+            'MYSQL_SSL_CA/CERT/KEY require MYSQL_SSL_MODE to enable TLS.'
+        )
+
+    if ssl_mode == 'disabled':
+        options['connect_args'] = {'ssl_disabled': True}
+    else:
+        try:
+            tls_context = ssl.create_default_context(cafile=ca or None)
+            if ssl_mode == 'required':
+                tls_context.check_hostname = False
+                tls_context.verify_mode = ssl.CERT_NONE
+            elif ssl_mode == 'verify_ca':
+                tls_context.check_hostname = False
+                tls_context.verify_mode = ssl.CERT_REQUIRED
+            else:
+                tls_context.verify_mode = ssl.CERT_REQUIRED
+                tls_context.check_hostname = True
+            if cert:
+                tls_context.load_cert_chain(certfile=cert, keyfile=key)
+        except (OSError, ssl.SSLError, ValueError):
+            raise RuntimeError(
+                'Unable to initialize MySQL TLS. Check the configured '
+                'MYSQL_SSL_CA, MYSQL_SSL_CERT, and MYSQL_SSL_KEY files.'
+            ) from None
+        options['connect_args'] = {'ssl': tls_context}
+
+    return options
+
+
+def _database_settings_from_environment(environ):
+    mysql_url = (environ.get('MYSQL_URL') or '').strip()
+    if mysql_url:
+        return (
+            _normalize_mysql_url(mysql_url, 'MYSQL_URL'),
+            _mysql_engine_options(environ),
+        )
+
+    mysql_variables = (
+        'MYSQLHOST',
+        'MYSQLPORT',
+        'MYSQLUSER',
+        'MYSQLPASSWORD',
+        'MYSQLDATABASE',
+    )
+    if any((environ.get(name) or '').strip() for name in mysql_variables):
+        required = ('MYSQLHOST', 'MYSQLUSER', 'MYSQLPASSWORD', 'MYSQLDATABASE')
+        missing = [
+            name for name in required
+            if name not in environ
+            or (name != 'MYSQLPASSWORD' and not environ[name].strip())
+        ]
+        if missing:
+            raise RuntimeError(
+                'Incomplete MySQL configuration; set '
+                f'{", ".join(missing)} or provide MYSQL_URL.'
+            )
+
+        host = environ['MYSQLHOST'].strip()
+        username = environ['MYSQLUSER'].strip()
+        database = environ['MYSQLDATABASE'].strip()
+        port_value = (environ.get('MYSQLPORT') or '').strip()
+        try:
+            port = int(port_value) if port_value else 3306
+        except ValueError:
+            raise RuntimeError(
+                'MYSQLPORT must be an integer between 1 and 65535.'
+            ) from None
+        if not 1 <= port <= 65535:
+            raise RuntimeError(
+                'MYSQLPORT must be an integer between 1 and 65535.'
+            )
+
+        try:
+            url = URL.create(
+                'mysql+pymysql',
+                username=username,
+                password=environ['MYSQLPASSWORD'],
+                host=host,
+                port=port,
+                database=database,
+            )
+            uri = url.render_as_string(hide_password=False)
+        except (ArgumentError, ValueError):
+            raise RuntimeError(
+                'The individual MYSQL* database settings are invalid; '
+                'check host, port, username, and database values.'
+            ) from None
+        return uri, _mysql_engine_options(environ)
+
+    explicit_uri = (environ.get('SQLALCHEMY_DATABASE_URI') or '').strip()
+    if explicit_uri:
+        if explicit_uri.lower().startswith(('mysql:', 'mysql+')):
+            return (
+                _normalize_mysql_url(
+                    explicit_uri, 'SQLALCHEMY_DATABASE_URI'
+                ),
+                _mysql_engine_options(environ),
+            )
+        return explicit_uri, {}
+
+    sqlite_uri = f"sqlite:///{BASE_DIR / 'instance' / 'mini_siem.db'}"
+    return sqlite_uri, {}
+
+
+KNOWN_INSECURE_SECRETS = frozenset({
+    'dev-key-change-me',
+    'change-me-to-a-long-random-value',
+    'change-me',
+    'secret',
+    'secret-key',
+    'insecure',
+})
+
+
+def validate_production_secret_key(secret):
+    """
+    Apply the production SECRET_KEY minimum configuration checks.
+
+    This checks whether a value is configured, is not a known placeholder,
+    and contains at least 32 bytes in UTF-8. It does not infer whether the
+    value was generated with a cryptographically secure source.
+    """
+    if not isinstance(secret, str) or not secret.strip():
+        raise RuntimeError(
+            'Unsafe SECRET_KEY: production requires a configured secret.'
+        )
+
+    normalized = secret.strip()
+    if normalized.lower() in KNOWN_INSECURE_SECRETS:
+        raise RuntimeError(
+            'Unsafe SECRET_KEY: production rejects known development placeholders.'
+        )
+
+    secret_bytes = len(normalized.encode('utf-8'))
+    if secret_bytes < 32:
+        raise RuntimeError(
+            'Unsafe SECRET_KEY: production requires at least 32 bytes of '
+            'configured secret material.'
+        )
+
+    if len(set(normalized)) == 1:
+        raise RuntimeError(
+            'Unsafe SECRET_KEY: production rejects repeated-character values.'
+        )
 
 
 class Config:
@@ -20,11 +238,15 @@ class Config:
     # running on a key that is printed in a public repository.
     DEFAULT_SECRET_KEY = 'dev-key-change-me'
     SECRET_KEY = os.getenv('SECRET_KEY', DEFAULT_SECRET_KEY)
+    APP_ENV = os.getenv(
+        'APP_ENV',
+        os.getenv('SENTINEL_ENV', os.getenv('FLASK_ENV', 'development')),
+    ).strip().lower()
+    ENVIRONMENT = APP_ENV
 
     # Database
-    SQLALCHEMY_DATABASE_URI = os.getenv(
-        'SQLALCHEMY_DATABASE_URI',
-        f"sqlite:///{BASE_DIR / 'instance' / 'mini_siem.db'}",
+    SQLALCHEMY_DATABASE_URI, SQLALCHEMY_ENGINE_OPTIONS = (
+        _database_settings_from_environment(os.environ)
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
@@ -39,6 +261,7 @@ class Config:
     SSH_DEFAULT_USER = os.getenv('SSH_DEFAULT_USER', 'siem-admin')
     SSH_DEFAULT_PORT = int(os.getenv('SSH_DEFAULT_PORT', 2222))
     SSH_KEY_FILE = os.getenv('SSH_KEY_FILE', '')
+    SSH_KNOWN_HOSTS = os.getenv('SSH_KNOWN_HOSTS', '')
     SSH_PWD = os.getenv('SSH_PASSWORD', '')
 
     # Windows Security log collection.
@@ -78,9 +301,19 @@ class Config:
     )
     # R-04: this many distinct hosts attacked by one source IP.
     DETECTION_MULTI_HOST_THRESHOLD = int(os.getenv('DETECTION_MULTI_HOST_THRESHOLD', 2))
+    # R-12: HTTP requests from one source needed to raise a burst alert.
+    DETECTION_HTTP_REQUEST_THRESHOLD = int(
+        os.getenv('DETECTION_HTTP_REQUEST_THRESHOLD', 60)
+    )
+    # R-12: sliding window, in seconds.
+    DETECTION_HTTP_REQUEST_WINDOW_SECONDS = int(
+        os.getenv('DETECTION_HTTP_REQUEST_WINDOW_SECONDS', 60)
+    )
 
     # Cap on uploaded sample log files (2 MB is ample for demonstration data).
     MAX_CONTENT_LENGTH = int(os.getenv('MAX_UPLOAD_BYTES', 2 * 1024 * 1024))
+    MAX_INGEST_BYTES = int(os.getenv('MAX_INGEST_BYTES', 64 * 1024))
+    INGEST_RATE_LIMIT = int(os.getenv('INGEST_RATE_LIMIT', 60))
 
     # --- Automatic collection (background scheduler) ---
     # The scheduler thread polls every host that has polling switched on. It
@@ -128,7 +361,10 @@ class TestConfig(Config):
     """Configuration used by the automated test suite."""
 
     TESTING = True
+    APP_ENV = 'test'
+    ENVIRONMENT = 'test'
     SQLALCHEMY_DATABASE_URI = 'sqlite:///:memory:'
+    SQLALCHEMY_ENGINE_OPTIONS = {}
     WTF_CSRF_ENABLED = False
     SECRET_KEY = 'test-secret-key'
     # No background thread during tests. Each test gets its own in-memory

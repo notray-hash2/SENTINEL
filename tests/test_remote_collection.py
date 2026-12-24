@@ -6,6 +6,7 @@ construction, credential handling, and the requirement that a password never
 reaches the database or a process command line.
 """
 import pytest
+import paramiko
 
 from app.extensions import db
 from app.models import (
@@ -16,6 +17,7 @@ from app.models import (
 )
 from app.models import USB_AUDIT_DISABLED, USB_AUDIT_ENABLED, USB_AUDIT_UNKNOWN
 from app.services.win_client import PowerShellError, RemoteWinClient, WinClient
+from app.services.remote_client import RemoteClient, SSHHostKeyError
 from app.validators import ValidationError, validate_collection_method
 
 
@@ -82,6 +84,126 @@ def test_winrm_against_linux_is_rejected():
 # ---------------------------------------------------------------------------
 # RemoteWinClient construction
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# SSH host-key verification
+# ---------------------------------------------------------------------------
+
+def test_unknown_ssh_host_key_is_rejected(tmp_path, monkeypatch):
+    known_hosts = tmp_path / 'known_hosts'
+    known_hosts.write_text('', encoding='utf-8')
+
+    class UnknownKeyClient:
+        def set_missing_host_key_policy(self, policy):
+            assert isinstance(policy, paramiko.RejectPolicy)
+        def load_host_keys(self, filename):
+            assert filename == str(known_hosts)
+        def connect(self, **kwargs):
+            raise paramiko.SSHException(
+                "Server '192.0.2.10' not found in known_hosts"
+            )
+        def close(self):
+            pass
+        def open_sftp(self):
+            raise AssertionError('SFTP must not open after host-key rejection')
+
+    monkeypatch.setattr(paramiko, 'SSHClient', UnknownKeyClient)
+
+    with pytest.raises(SSHHostKeyError, match='unknown or changed'):
+        with RemoteClient(
+            host='192.0.2.10',
+            user='siem',
+            password='test-secret',
+            known_hosts_file=str(known_hosts),
+        ):
+            pass
+
+
+def test_changed_ssh_host_key_is_rejected(tmp_path, monkeypatch):
+    known_hosts = tmp_path / 'known_hosts'
+    known_hosts.write_text('', encoding='utf-8')
+
+    class ChangedKeyClient:
+        def set_missing_host_key_policy(self, policy):
+            assert isinstance(policy, paramiko.RejectPolicy)
+        def load_host_keys(self, filename):
+            pass
+        def connect(self, **kwargs):
+            got_key = paramiko.RSAKey.generate(1024)
+            expected_key = paramiko.RSAKey.generate(1024)
+            raise paramiko.BadHostKeyException(
+                '192.0.2.10',
+                got_key,
+                expected_key,
+            )
+        def close(self):
+            pass
+        def open_sftp(self):
+            raise AssertionError('SFTP must not open after host-key rejection')
+
+    monkeypatch.setattr(paramiko, 'SSHClient', ChangedKeyClient)
+
+    with pytest.raises(SSHHostKeyError, match='unknown or changed'):
+        with RemoteClient(
+            host='192.0.2.10',
+            user='siem',
+            password='test-secret',
+            known_hosts_file=str(known_hosts),
+        ):
+            pass
+
+
+def test_trusted_ssh_host_key_allows_connection(tmp_path, monkeypatch):
+    known_hosts = tmp_path / 'known_hosts'
+    known_hosts.write_text('', encoding='utf-8')
+
+    class TrustedKeyClient:
+        class FakeSFTP:
+            def close(self):
+                pass
+
+        def set_missing_host_key_policy(self, policy):
+            assert isinstance(policy, paramiko.RejectPolicy)
+        def load_host_keys(self, filename):
+            assert filename == str(known_hosts)
+        def connect(self, **kwargs):
+            assert kwargs['hostname'] == '192.0.2.10'
+            assert kwargs['username'] == 'siem'
+        def open_sftp(self):
+            return self.FakeSFTP()
+        def close(self):
+            pass
+
+    monkeypatch.setattr(paramiko, 'SSHClient', TrustedKeyClient)
+
+    with RemoteClient(
+        host='192.0.2.10',
+        user='siem',
+        password='test-secret',
+        known_hosts_file=str(known_hosts),
+    ) as client:
+        assert client.host == '192.0.2.10'
+
+
+def test_missing_known_hosts_file_fails_without_trusting(tmp_path, monkeypatch):
+    missing = tmp_path / 'missing_known_hosts'
+
+    class NoFileClient:
+        def set_missing_host_key_policy(self, policy):
+            pass
+        def close(self):
+            pass
+
+    monkeypatch.setattr(paramiko, 'SSHClient', NoFileClient)
+
+    with pytest.raises(SSHHostKeyError, match='known_hosts'):
+        with RemoteClient(
+            host='192.0.2.10',
+            user='siem',
+            password='test-secret',
+            known_hosts_file=str(missing),
+        ):
+            pass
 
 def test_missing_password_is_reported_clearly():
     with pytest.raises(PowerShellError, match='MINISIEM_WINRM_PASSWORD'):

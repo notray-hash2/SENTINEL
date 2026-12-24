@@ -188,25 +188,21 @@ independent across host/integration boundaries.
 
 ### 9. Existing-database schema upgrades and indexes
 
-**Code:** `app/__init__.py`, `create_app` and `_add_missing_columns`;
-`app/models.py`, `Event`, `Alert`, and file-integrity model indexes.
+**Code:** `migrations/versions/08e55d5ffa3d_initial_current_schema.py`,
+`app/legacy_sqlite.py`, and `scripts/adopt_legacy_sqlite.py`.
 
-Startup adds nullable event columns, creates the integration/client-event
-unique index, and creates an integration lookup index. Additive columns
-preserve existing rows. However, index creation can fail if an existing
-database already has duplicate non-null integration/event IDs. The helper
-also does not restore every ORM-declared index on existing tables; calling
-`db.create_all()` does not add missing indexes to tables already present.
-The upgrade path has no explicit migration rollback or duplicate-resolution
-step and should be verified against each supported database engine.
+Normal application startup no longer creates or alters database tables.
+Fresh databases use the committed Alembic revision. Supported pre-Alembic
+SQLite databases have a separate explicit adoption command that makes a
+backup, adds missing tables, columns and indexes, checks duplicate unique-key
+values, and stamps Alembic only after the schema upgrade succeeds. The
+adoption helper is SQLite-only and must not be used for an unknown schema.
+The initial revision is deliberately not reversible; recovery requires a
+verified backup.
 
-**Tests:** `test_records_survive_a_restart` and
-`test_login_still_works_after_a_restart` exercise restart persistence, not a
-pre-feature schema upgrade.
-
-**Test gap:** Add an upgrade test starting from a representative old schema
-and verify data, nullable columns, unique and lookup indexes, NULL IDs, and
-the behavior of existing duplicate IDs.
+**Tests:** `test_migrations.py` verifies fresh SQLite migration and that app
+startup does not create schema. `test_schema_upgrade.py` verifies legacy
+SQLite preservation, indexes, duplicate handling, and model-schema matching.
 
 ### 10. Event and alert application attribution
 

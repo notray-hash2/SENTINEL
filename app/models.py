@@ -4,6 +4,9 @@ Database models for Mini-SIEM.
 Covers deliverable D-04: schema for users, hosts, threat IPs, events and alerts.
 """
 from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
+import json
 
 from flask_login import UserMixin
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -99,6 +102,11 @@ EVT_INVALID_USER = 'INVALID_USER'
 EVT_WIN_FAILED_LOGIN = 'WIN_FAILED_LOGIN'
 EVT_SUCCESSFUL_LOGIN = 'SUCCESSFUL_LOGIN'
 EVT_SUDO_USAGE = 'SUDO_USAGE'
+EVT_LOGOUT = 'LOGOUT'
+EVT_PASSWORD_CHANGE = 'PASSWORD_CHANGE'
+EVT_SUSPICIOUS_REQUEST = 'SUSPICIOUS_REQUEST'
+EVT_HTTP_REQUEST = 'HTTP_REQUEST'
+EVT_HTTP_ERROR = 'HTTP_ERROR'
 
 # Wider Windows Security activity, beyond plain logon success and failure.
 # These describe the *consequences* of an attack and the actions an intruder
@@ -120,6 +128,31 @@ EVT_PROCESS_CREATED = 'PROCESS_CREATED'              # 4688
 # arrives, so it belongs in the same picture as the network-borne events
 # even though no source address is involved.
 EVT_USB_DEVICE_CONNECTED = 'USB_DEVICE_CONNECTED'    # 6416
+
+# Public normalized event types accepted by external integrations.
+EXTERNAL_EVENT_TYPES = (
+    EVT_FAILED_LOGIN,
+    EVT_INVALID_USER,
+    EVT_WIN_FAILED_LOGIN,
+    EVT_SUCCESSFUL_LOGIN,
+    EVT_LOGOUT,
+    EVT_PASSWORD_CHANGE,
+    EVT_SUSPICIOUS_REQUEST,
+    EVT_HTTP_REQUEST,
+    EVT_HTTP_ERROR,
+    EVT_SUDO_USAGE,
+    EVT_ACCOUNT_LOCKOUT,
+    EVT_EXPLICIT_CREDENTIALS,
+    EVT_ADMIN_LOGON,
+    EVT_ACCOUNT_CREATED,
+    EVT_ACCOUNT_ENABLED,
+    EVT_GROUP_MEMBER_ADDED,
+    EVT_PASSWORD_RESET,
+    EVT_AUDIT_LOG_CLEARED,
+    EVT_ACCOUNT_DELETED,
+    EVT_PROCESS_CREATED,
+    EVT_USB_DEVICE_CONNECTED,
+)
 
 # File Integrity Monitoring. Windows and Linux both log who signed in, but
 # neither logs that a file quietly changed -- and altering a binary, a
@@ -181,6 +214,8 @@ class User(UserMixin, db.Model):
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(64), unique=True, index=True, nullable=False)
     password_hash = db.Column(db.String(256))
+    role = db.Column(db.String(20), nullable=False, default='ADMIN',
+                     server_default='ADMIN')
     created_at = db.Column(db.DateTime, default=utcnow)
 
     def set_password(self, password):
@@ -192,6 +227,12 @@ class User(UserMixin, db.Model):
         if not self.password_hash:
             return False
         return check_password_hash(self.password_hash, password)
+
+    def is_admin(self):
+        return self.is_authenticated and self.role == 'ADMIN'
+
+    def is_analyst(self):
+        return self.is_authenticated and self.role in ('ADMIN', 'ANALYST')
 
 
 # === MONITORED HOST ===
@@ -387,6 +428,58 @@ class Host(db.Model):
         }
 
 
+# === REGISTERED EXTERNAL INTEGRATION ===
+class Integration(db.Model):
+    __tablename__ = 'integrations'
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), unique=True, nullable=False)
+    host_id = db.Column(db.Integer, db.ForeignKey('hosts.id'), nullable=False)
+    credential_hash = db.Column(db.String(256), nullable=False)
+    credential_prefix = db.Column(db.String(12), nullable=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, default=utcnow)
+    revoked_at = db.Column(db.DateTime)
+    last_used_at = db.Column(db.DateTime)
+
+    host = db.relationship('Host')
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'name': self.name,
+            'host_id': self.host_id,
+            'host_name': self.host.hostname if self.host else 'Unknown Host',
+            'credential_prefix': self.credential_prefix,
+            'active': bool(self.active),
+            'created_at': _fmt(self.created_at),
+            'revoked_at': _fmt(self.revoked_at),
+            'last_used_at': _fmt(self.last_used_at),
+        }
+
+
+# === ADMINISTRATIVE AUDIT RECORD ===
+class AuditRecord(db.Model):
+    __tablename__ = 'audit_records'
+    id = db.Column(db.Integer, primary_key=True)
+    timestamp = db.Column(db.DateTime, default=utcnow, nullable=False, index=True)
+    actor = db.Column(db.String(64), nullable=False)
+    action = db.Column(db.String(100), nullable=False)
+    target_type = db.Column(db.String(50))
+    target_id = db.Column(db.String(100))
+    details = db.Column(db.Text)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'timestamp': _fmt(self.timestamp),
+            'actor': self.actor,
+            'action': self.action,
+            'target_type': self.target_type,
+            'target_id': self.target_id,
+            'details': self.details,
+        }
+
+
 # === LOG SOURCE STATE (tracks incremental log collection per host) ===
 class LogSource(db.Model):
     __tablename__ = 'log_sources'
@@ -463,10 +556,61 @@ class Event(db.Model):
     # of the de-duplication key, because two different files changing in the
     # same second are two findings, not one repeated one.
     file_path = db.Column(db.String(500))
+    integrity_hash = db.Column(db.String(64), index=True)
+    integration_id = db.Column(
+        db.Integer, db.ForeignKey('integrations.id'), nullable=True, index=True
+    )
+    client_event_id = db.Column(db.String(36))
+    http_method = db.Column(db.String(16))
+    request_path = db.Column(db.String(500))
+    http_status_code = db.Column(db.Integer)
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            'integration_id', 'client_event_id',
+            name='uq_event_integration_client_event',
+        ),
+    )
+
+    integration = db.relationship('Integration')
 
     alerts = db.relationship(
         'Alert', backref='event', lazy='dynamic', cascade='all, delete-orphan'
     )
+
+    def compute_integrity_hash(self):
+        payload = {
+            'id': self.id,
+            'host_id': self.host_id,
+            'timestamp': self.timestamp.isoformat(timespec='seconds') if self.timestamp else None,
+            'event_type': self.event_type,
+            'source_ip': self.source_ip,
+            'username': self.username,
+            'message': self.message,
+            'raw_log': self.raw_log,
+            'origin': self.origin,
+            'device_name': self.device_name,
+            'file_path': self.file_path,
+        }
+        if any((
+            self.integration_id, self.client_event_id, self.http_method,
+            self.request_path, self.http_status_code,
+        )):
+            payload.update({
+                'integration_id': self.integration_id,
+                'client_event_id': self.client_event_id,
+                'http_method': self.http_method,
+                'request_path': self.request_path,
+                'http_status_code': self.http_status_code,
+            })
+        canonical = json.dumps(payload, sort_keys=True, separators=(',', ':'),
+                               ensure_ascii=True)
+        return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+    def verify_integrity(self):
+        if not self.integrity_hash:
+            return None
+        return hmac.compare_digest(self.compute_integrity_hash(), self.integrity_hash)
 
     def to_dict(self):
         return {
@@ -481,6 +625,11 @@ class Event(db.Model):
             'device_name': self.device_name,
             'file_path': self.file_path,
             'origin': self.origin,
+            'application_name': self.integration.name if self.integration else None,
+            'http_method': self.http_method,
+            'request_path': self.request_path,
+            'http_status_code': self.http_status_code,
+            'integrity_verified': self.verify_integrity(),
         }
 
 
@@ -510,6 +659,10 @@ class Alert(db.Model):
             'id': self.id,
             'host_id': self.host_id,
             'host_name': self.host.hostname if self.host else 'Unknown Host',
+            'application_name': (
+                self.event.integration.name
+                if self.event and self.event.integration else None
+            ),
             'timestamp': _fmt(self.timestamp),
             'rule_id': self.rule_id,
             'rule_name': info.name if info else None,

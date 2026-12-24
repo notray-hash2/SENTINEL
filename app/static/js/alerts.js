@@ -79,7 +79,9 @@ async function populateRuleFilter() {
         data.techniques.forEach((rule) => {
             const option = createEl('option', [], `${rule.rule_id} ${rule.name}`, select);
             option.value = rule.rule_id;
-            option.title = `${rule.summary} (ATT&CK ${rule.technique_id})`;
+            option.title = rule.technique_id
+                ? `${rule.summary} (ATT&CK ${rule.technique_id})`
+                : rule.summary;
         });
     } catch (err) {
         // The filter is a convenience; the table below is the point of the
@@ -116,7 +118,7 @@ function currentFilters() {
 async function load({ quiet = false } = {}) {
     if (!quiet) {
         clearContainer(alertsBody);
-        emptyRow(alertsBody, 8, 'Loading…');
+        emptyRow(alertsBody, 10, 'Loading…');
     }
 
     try {
@@ -133,7 +135,7 @@ async function load({ quiet = false } = {}) {
     } catch (err) {
         if (panelFailed(alertsBody)) {
             clearContainer(alertsBody);
-            emptyRow(alertsBody, 9, `Error loading alerts: ${err.message}`);
+            emptyRow(alertsBody, 10, `Error loading alerts: ${err.message}`);
         }
     }
 }
@@ -142,7 +144,7 @@ function render(alerts) {
     clearContainer(alertsBody);
 
     if (alerts.length === 0) {
-        emptyRow(alertsBody, 9, 'No alerts match these filters.');
+        emptyRow(alertsBody, 10, 'No alerts match these filters.');
         countLabel.textContent = '0 alerts';
         return;
     }
@@ -180,6 +182,7 @@ function render(alerts) {
         }
 
         createEl('td', ['fw-semibold', 'small'], alert.host_name, row);
+        createEl('td', ['small'], alert.application_name || '-', row);
         createEl('td', ['small', 'text-muted'], alert.alert_type, row);
         createEl('td', ['mono', 'small'], alert.source_ip || '-', row);
         createEl('td', ['small'], alert.message, row);

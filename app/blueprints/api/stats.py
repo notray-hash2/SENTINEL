@@ -253,6 +253,8 @@ def stats_attack():
 
     by_tactic = {}
     for entry in techniques:
+        if not entry['tactic']:
+            continue
         bucket = by_tactic.setdefault(
             entry['tactic'], {'tactic': entry['tactic'], 'rules': [], 'alerts': 0}
         )
@@ -268,8 +270,11 @@ def stats_attack():
         'rules_triggered': sum(1 for entry in techniques if entry['alerts']),
         # Distinct ATT&CK techniques rather than rules: R-02 and R-08 both map
         # to T1110, and counting them twice would overstate coverage.
-        'techniques_total': len({entry['technique_id'] for entry in techniques}),
+        'techniques_total': len({
+            entry['technique_id'] for entry in techniques if entry['technique_id']
+        }),
         'techniques_observed': len({
-            entry['technique_id'] for entry in techniques if entry['alerts']
+            entry['technique_id'] for entry in techniques
+            if entry['technique_id'] and entry['alerts']
         }),
     })

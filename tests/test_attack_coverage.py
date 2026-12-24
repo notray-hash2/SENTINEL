@@ -39,16 +39,20 @@ def raise_alert(host_id, rule_id, severity='HIGH'):
 # The catalogue itself
 # ---------------------------------------------------------------------------
 
-def test_every_rule_has_a_technique_and_a_tactic():
+def test_every_mapped_rule_has_a_technique_and_a_tactic():
     for rule_id, rule in rule_catalog.RULES.items():
+        assert len(rule.rationale) > 40, rule_id
+        if rule.technique_id is None:
+            assert rule.technique_name is None
+            assert rule.tactic is None
+            assert rule.technique_url is None
+            continue
         assert rule.technique_id.startswith('T'), rule_id
         assert rule.technique_name, rule_id
         assert rule.tactic in rule_catalog.TACTIC_ORDER, (
             f'{rule_id} is tagged with a tactic that is not an ATT&CK tactic: '
             f'{rule.tactic}'
         )
-        # A mapping with no reasoning behind it is a label, not a decision.
-        assert len(rule.rationale) > 40, rule_id
 
 
 def test_a_sub_technique_resolves_to_its_own_attack_page():
@@ -73,7 +77,9 @@ def test_tactics_are_listed_in_kill_chain_order():
     )
     # Only tactics some rule actually covers. Claiming an empty column would
     # overstate what the system can see.
-    assert set(tactics) == {rule.tactic for rule in rule_catalog.RULES.values()}
+    assert set(tactics) == {
+        rule.tactic for rule in rule_catalog.RULES.values() if rule.tactic
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -159,11 +165,10 @@ def test_tactics_roll_up_their_rules(auth_client, host):
     data = auth_client.get('/api/stats/attack').get_json()
     by_tactic = {entry['tactic']: entry for entry in data['tactics']}
 
-    # R-01, R-02, R-04 and R-08 are all Credential Access rules; two of them
-    # fired, so the tactic carries two alerts and four rules.
+    # R-01, R-02, R-04, R-08 and R-11 are Credential Access rules; two fired.
     assert by_tactic['Credential Access']['alerts'] == 2
     assert sorted(by_tactic['Credential Access']['rules']) == [
-        'R-01', 'R-02', 'R-04', 'R-08',
+        'R-01', 'R-02', 'R-04', 'R-08', 'R-11',
     ]
     # Impact is covered by file integrity alone and has seen nothing, but is
     # still reported -- that is the difference between "not watched" and

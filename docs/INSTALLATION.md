@@ -57,13 +57,32 @@ copy .env.example .env
 
 On Linux/macOS use `cp .env.example .env`.
 
-Open `.env` and set `SECRET_KEY` to your own random value. Generate one with:
+Open `.env` and set `APP_ENV` and `SECRET_KEY`.
+
+For production, set:
 
 ```bash
-python -c "import secrets; print(secrets.token_hex(32))"
+APP_ENV=production
+SECRET_KEY=<generated-secret>
 ```
 
-`.env` is git-ignored, so your secret never reaches the repository. Every
+Generate the secret with:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Production startup requires at least 32 bytes of configured secret material.
+The length and placeholder checks are configuration safeguards; they do not
+prove that a supplied value has cryptographic entropy. Generate secrets with
+Python's `secrets` module and store them outside source control.
+
+`.env` is git-ignored, but it must never be committed. Never print `SECRET_KEY`
+in logs or CI output. Keep it in the deployment secret manager or protected
+environment configuration. `TESTING=true` cannot override an explicit
+`APP_ENV=production` setting.
+
+Every
 other setting has a working default:
 
 | Setting | Purpose | Default |
@@ -80,8 +99,31 @@ Linux host. Leave them alone to demonstrate the system using sample data.
 
 ## 6. Initialize the database
 
-No manual step is required — the tables are created automatically the first
-time the application starts. The database file lands in `instance/`.
+Initialize the schema before starting the application:
+
+```bash
+flask --app app:create_app db upgrade
+```
+
+This creates the SQLite database in `instance/` and applies the committed
+Alembic revisions. Application startup does not create or upgrade tables.
+Run `flask --app app:create_app db upgrade` again after installing an update
+that includes new migrations.
+
+For a pre-Alembic SQLite database, stop SENTINEL and make sure the file is
+closed by any other process. Adopt only a schema supported by the upgrade
+tool; it creates a separate backup and refuses to overwrite an existing one:
+
+```bash
+python scripts/adopt_legacy_sqlite.py \
+  --database instance/mini_siem.db \
+  --backup instance/mini_siem.before-alembic.db
+```
+
+The tool updates the legacy schema and stamps it at the current revision only
+after the upgrade succeeds. Keep the backup until the upgraded database has
+been verified. Unknown schemas and databases that already have Alembic
+versioning must be handled through a separately reviewed migration.
 
 ## 7. Create an administrator account
 

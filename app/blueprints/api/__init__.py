@@ -20,4 +20,5 @@ def handle_validation_error(error):
 
 from . import (  # noqa: E402,F401
     hosts, threat_intel, events, alerts, stats, scheduler, integrity,
+    integrations,
 )

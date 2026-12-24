@@ -354,7 +354,7 @@ the **Unreviewed** filter to see only outstanding work.
 
 ---
 
-## 5. Configuration page
+## 5. Administration page
 
 ### Host Management
 
@@ -363,6 +363,17 @@ IP addresses must be unique and valid, and are what identify a host.
 
 Each row shows its event and alert counts. **Delete** removes the host along
 with its events and alerts, and asks for confirmation first.
+
+### Integration Management
+
+The **Integration Management** section creates credentials for external
+applications that send events to SENTINEL. Choose a unique integration name
+and an existing monitored host. The generated credential is shown once only:
+copy it into the external application's secret manager, because it cannot be
+retrieved from SENTINEL later. The table shows each integration's credential
+prefix, status, creation time and last use; it never shows the credential
+itself. **Revoke** disables a credential, while **Regenerate** replaces it and
+displays the new credential once. Both actions require confirmation.
 
 ### Automatic collection
 
@@ -505,14 +516,14 @@ This is the sequence from Appendix B of the proposal, extended to cover the
 features added since.
 
 1. **Log in** as the administrator.
-2. **Configuration →** add a host, e.g. `Lab-PC` / `127.0.0.1` / Linux.
+2. **Administration →** add a host, e.g. `Lab-PC` / `127.0.0.1` / Linux.
    Add a second host to enable rule R-04.
-3. **Configuration →** add `203.0.113.50` to the registry as `UNKNOWN`.
+3. **Administration →** add `203.0.113.50` to the registry as `UNKNOWN`.
 4. **Events →** select the host, and import `linux_auth_sample.log` from
    **Bundled samples**. Repeat for the second host.
 5. Point out the result panel: R-01 fired once per burst, R-02 for each
    invalid user, R-04 because one IP hit two hosts. R-03 is still zero.
-6. **Configuration →** edit `203.0.113.50` and set it to `BANNED`.
+6. **Administration →** edit `203.0.113.50` and set it to `BANNED`.
 7. **Alerts → Re-run detection.** R-03 now fires and severity escalates to
    `HIGH`. This shows threat intelligence changing the outcome without
    re-collecting a single log line.
@@ -522,7 +533,7 @@ features added since.
     and Initial Access are lit, and that Persistence and Defense Evasion are
     not — those rules are watching, and nothing has happened at those stages.
     This is coverage, not a scoreboard.
-11. **Configuration → Files** on a host. Add a watched path, press **Scan**;
+11. **Administration → Files** on a host. Add a watched path, press **Scan**;
     it reports a baseline and deliberately no findings. Now edit one of those
     files outside Mini-SIEM and press **Scan** again: the change is reported
     with both hashes, R-10 raises an alert, and the dashboard's File Integrity

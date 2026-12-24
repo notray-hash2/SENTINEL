@@ -15,6 +15,13 @@ from app.services.sample_loader import SampleLoader
 from config import TestConfig
 
 
+def _create_initialized_app(config):
+    application = create_app(config)
+    with application.app_context():
+        db.create_all()
+    return application
+
+
 @pytest.fixture
 def file_app(tmp_path):
     """
@@ -33,7 +40,7 @@ def file_app(tmp_path):
     yield FileConfig
 
     # Tear down whatever the last app instance left registered.
-    application = create_app(FileConfig)
+    application = _create_initialized_app(FileConfig)
     with application.app_context():
         db.session.remove()
         db.drop_all()
@@ -41,7 +48,7 @@ def file_app(tmp_path):
 
 def test_records_survive_a_restart(file_app):
     # --- First run: create data, then "shut down". ---
-    first = create_app(file_app)
+    first = _create_initialized_app(file_app)
     with first.app_context():
         user = User(username='persistadmin')
         user.set_password('password-123')
@@ -65,7 +72,7 @@ def test_records_survive_a_restart(file_app):
         db.session.remove()
 
     # --- Second run: a fresh app against the same database file. ---
-    second = create_app(file_app)
+    second = _create_initialized_app(file_app)
     with second.app_context():
         assert User.query.filter_by(username='persistadmin').first() is not None
 
@@ -82,7 +89,7 @@ def test_records_survive_a_restart(file_app):
 
 
 def test_login_still_works_after_a_restart(file_app):
-    first = create_app(file_app)
+    first = _create_initialized_app(file_app)
     with first.app_context():
         user = User(username='persistadmin')
         user.set_password('password-123')
@@ -90,7 +97,7 @@ def test_login_still_works_after_a_restart(file_app):
         db.session.commit()
         db.session.remove()
 
-    second = create_app(file_app)
+    second = _create_initialized_app(file_app)
     client = second.test_client()
 
     response = client.post(
@@ -108,7 +115,7 @@ def test_archived_parquet_files_outlive_a_database_reset(file_app, tmp_path):
     """
     from app.services.data_manager import DataManager
 
-    application = create_app(file_app)
+    application = _create_initialized_app(file_app)
     with application.app_context():
         host = Host(hostname='Lab-PC', ip_address='127.0.0.1', os_type='LINUX')
         db.session.add(host)

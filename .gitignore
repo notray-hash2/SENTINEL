@@ -196,7 +196,6 @@ __pycache__/
 .venv/
 
 instance/
-migrations/
 
 # App Data
 storage/

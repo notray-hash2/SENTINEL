@@ -11,6 +11,8 @@ from app.validators import (
     validate_ip_status,
     validate_text,
 )
+from app.services.authorization import admin_required
+from app.services.audit import audit
 
 
 @api_bp.route('/ips', methods=['GET'])
@@ -27,7 +29,7 @@ def get_ips():
 
 
 @api_bp.route('/ips', methods=['POST'])
-@login_required
+@admin_required
 def add_ip():
     data = request.get_json(silent=True) or {}
 
@@ -48,12 +50,13 @@ def add_ip():
         last_seen=utcnow(),
     )
     db.session.add(entry)
+    audit('threat_ip_created', 'ip_registry', entry.ip_address)
     db.session.commit()
     return jsonify(entry.to_dict()), 201
 
 
 @api_bp.route('/ips/<int:ip_id>', methods=['PUT'])
-@login_required
+@admin_required
 def update_ip(ip_id):
     entry = IPRegistry.query.get_or_404(ip_id)
     data = request.get_json(silent=True) or {}
@@ -76,14 +79,16 @@ def update_ip(ip_id):
     if 'notes' in data:
         entry.notes = validate_text(data['notes'], 'notes', MAX_NOTE_LENGTH)
 
+    audit('threat_ip_updated', 'ip_registry', entry.id)
     db.session.commit()
     return jsonify(entry.to_dict()), 200
 
 
 @api_bp.route('/ips/<int:ip_id>', methods=['DELETE'])
-@login_required
+@admin_required
 def delete_ip(ip_id):
     entry = IPRegistry.query.get_or_404(ip_id)
     db.session.delete(entry)
+    audit('threat_ip_deleted', 'ip_registry', ip_id)
     db.session.commit()
     return jsonify({'message': 'IP address removed'}), 200

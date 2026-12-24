@@ -267,9 +267,17 @@ Add to `.env`:
 SSH_DEFAULT_USER=siem-reader
 SSH_DEFAULT_PORT=22
 SSH_KEY_FILE=C:/Users/Info-Service/.ssh/id_ed25519
+SSH_KNOWN_HOSTS=C:/Users/Info-Service/.ssh/known_hosts
 ```
 
 Key-based authentication is preferred over a password.
+
+Host verification is strict: Mini-SIEM does not trust unknown SSH host keys.
+Register the Linux host key out-of-band by obtaining it from the trusted server
+and verifying the fingerprint through the server's administrator console. A
+typical first step is `ssh-keyscan -H <host>`; verify that the returned key
+fingerprint matches the monitored server before installing it in the
+`known_hosts` file. A changed or unknown key stops collection safely.
 
 ### 5.3 Add the host
 

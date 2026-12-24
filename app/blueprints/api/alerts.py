@@ -6,6 +6,8 @@ from app.blueprints.api import api_bp
 from app.extensions import db
 from app.models import Alert, SEVERITIES
 from app.validators import ValidationError
+from app.services.authorization import admin_required
+from app.services.audit import audit
 
 MAX_PAGE_SIZE = 200
 
@@ -78,9 +80,10 @@ def acknowledge_alert(alert_id):
 
 
 @api_bp.route('/alerts/<int:alert_id>', methods=['DELETE'])
-@login_required
+@admin_required
 def delete_alert(alert_id):
     alert = Alert.query.get_or_404(alert_id)
     db.session.delete(alert)
+    audit('alert_deleted', 'alert', alert.id)
     db.session.commit()
     return jsonify({'message': 'Alert removed'}), 200

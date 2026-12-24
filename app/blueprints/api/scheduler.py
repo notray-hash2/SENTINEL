@@ -4,6 +4,7 @@ from flask_login import login_required
 
 from app.blueprints.api import api_bp
 from app.services.scheduler import get_scheduler
+from app.services.authorization import admin_required
 
 
 @api_bp.route('/scheduler', methods=['GET'])
@@ -43,7 +44,7 @@ def scheduler_status():
 
 
 @api_bp.route('/scheduler/run', methods=['POST'])
-@login_required
+@admin_required
 def scheduler_run_now():
     """
     Run one tick immediately, without waiting for the timer.

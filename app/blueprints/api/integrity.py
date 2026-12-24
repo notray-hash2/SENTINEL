@@ -21,6 +21,8 @@ from app.validators import (
     validate_text,
     validate_watched_path,
 )
+from app.services.authorization import admin_required
+from app.services.audit import audit
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +42,7 @@ def get_watched_paths(host_id):
 
 
 @api_bp.route('/hosts/<int:host_id>/watched-paths', methods=['POST'])
-@login_required
+@admin_required
 def add_watched_path(host_id):
     host = Host.query.get_or_404(host_id)
     data = request.get_json(silent=True) or {}
@@ -64,7 +66,7 @@ def add_watched_path(host_id):
 
 
 @api_bp.route('/watched-paths/<int:path_id>', methods=['DELETE'])
-@login_required
+@admin_required
 def remove_watched_path(path_id):
     """
     Stop watching a path.
@@ -81,6 +83,7 @@ def remove_watched_path(path_id):
     ).delete()
 
     db.session.delete(entry)
+    audit('watched_path_deleted', 'watched_path', path_id)
     db.session.commit()
 
     return jsonify({
@@ -123,7 +126,7 @@ def get_baselines(host_id):
 
 
 @api_bp.route('/hosts/<int:host_id>/baselines', methods=['DELETE'])
-@login_required
+@admin_required
 def reset_baseline(host_id):
     """
     Discard a host's baseline so the next scan records a fresh one.
@@ -137,6 +140,7 @@ def reset_baseline(host_id):
     host = Host.query.get_or_404(host_id)
     removed = FileBaseline.query.filter_by(host_id=host.id).delete()
     host.last_integrity_scan = None
+    audit('integrity_baseline_reset', 'host', host.id)
     db.session.commit()
 
     log.info('Integrity baseline reset for %s (%s rows)', host.hostname, removed)
@@ -154,7 +158,7 @@ def reset_baseline(host_id):
 # ------------------------------------------------------------------
 
 @api_bp.route('/hosts/<int:host_id>/integrity-scan', methods=['POST'])
-@login_required
+@admin_required
 def run_integrity_scan(host_id):
     """Hash every watched file on a host and report what changed."""
     host = Host.query.get_or_404(host_id)

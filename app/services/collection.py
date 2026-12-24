@@ -246,6 +246,7 @@ def _ssh_for(host):
         port=current_app.config.get('SSH_DEFAULT_PORT', 2222),
         password=current_app.config.get('SSH_PWD'),
         key_file=current_app.config.get('SSH_KEY_FILE') or None,
+        known_hosts_file=current_app.config.get('SSH_KNOWN_HOSTS') or None,
     )
 
 

@@ -9,9 +9,10 @@ import logging
 from pathlib import Path
 
 import pytest
+import secrets
 
 from app import create_app
-from config import Config, TestConfig
+from config import Config, TestConfig, validate_production_secret_key
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -104,7 +105,7 @@ def test_every_route_except_login_requires_a_session(app):
     unprotected = []
 
     for rule in app.url_map.iter_rules():
-        if rule.endpoint in ('static', 'auth.login'):
+        if rule.endpoint in ('static', 'auth.login', 'api.ingest_external_event'):
             continue
         view = app.view_functions[rule.endpoint]
         # flask_login's decorator wraps the view; an undecorated one does not
@@ -169,3 +170,93 @@ def test_a_quote_in_a_watched_path_is_escaped_for_powershell(app):
     # name rather than expanded into a pattern.
     assert '-LiteralPath' in script
     assert 'Get-ChildItem -Path' not in script
+
+
+def _production_config(tmp_path, secret):
+    class ProductionConfig(Config):
+        TESTING = False
+        APP_ENV = 'production'
+        ENVIRONMENT = 'production'
+        SECRET_KEY = secret
+        SQLALCHEMY_DATABASE_URI = (
+            'mysql+pymysql://user:password@db.example.test/sentinel'
+        )
+        SCHEDULER_ENABLED = False
+        STORAGE_FOLDER = tmp_path
+        SAMPLES_FOLDER = PROJECT_ROOT / 'samples'
+
+    return ProductionConfig
+
+
+@pytest.mark.parametrize('secret', [
+    None,
+    '',
+    Config.DEFAULT_SECRET_KEY,
+    'change-me-to-a-long-random-value',
+    'short',
+])
+def test_create_app_production_rejects_missing_placeholder_default_and_short_secrets(
+        tmp_path, secret):
+    with pytest.raises(RuntimeError, match='Unsafe SECRET_KEY'):
+        create_app(_production_config(tmp_path, secret))
+
+
+def test_create_app_production_accepts_generated_secret(tmp_path):
+    strong = secrets.token_urlsafe(48)
+    application = create_app(_production_config(tmp_path, strong))
+    assert application.config['APP_ENV'] == 'production'
+
+
+def test_create_app_production_cannot_bypass_validation_with_testing(tmp_path):
+    class ProductionTestModeConfig(Config):
+        TESTING = True
+        APP_ENV = 'production'
+        ENVIRONMENT = 'production'
+        SECRET_KEY = secrets.token_urlsafe(48)
+        SQLALCHEMY_DATABASE_URI = (
+            'mysql+pymysql://user:password@db.example.test/sentinel'
+        )
+        SCHEDULER_ENABLED = False
+        STORAGE_FOLDER = tmp_path
+        SAMPLES_FOLDER = PROJECT_ROOT / 'samples'
+
+    with pytest.raises(RuntimeError, match='production configuration cannot run with TESTING'):
+        create_app(ProductionTestModeConfig)
+
+
+def test_explicit_production_cannot_fall_back_to_development(tmp_path):
+    class ConflictingConfig(Config):
+        TESTING = False
+        APP_ENV = 'production'
+        ENVIRONMENT = 'development'
+        SECRET_KEY = 'change-me-to-a-long-random-value'
+        SQLALCHEMY_DATABASE_URI = (
+            'mysql+pymysql://user:password@db.example.test/sentinel'
+        )
+        SCHEDULER_ENABLED = False
+        STORAGE_FOLDER = tmp_path
+        SAMPLES_FOLDER = PROJECT_ROOT / 'samples'
+
+    with pytest.raises(RuntimeError, match='Unsafe SECRET_KEY'):
+        create_app(ConflictingConfig)
+
+
+def test_development_mode_remains_functional(tmp_path):
+    class DevelopmentConfig(Config):
+        TESTING = False
+        APP_ENV = 'development'
+        ENVIRONMENT = 'development'
+        SECRET_KEY = 'development-key'
+        SQLALCHEMY_DATABASE_URI = 'sqlite:///:memory:'
+        SCHEDULER_ENABLED = False
+        STORAGE_FOLDER = tmp_path
+        SAMPLES_FOLDER = PROJECT_ROOT / 'samples'
+
+    application = create_app(DevelopmentConfig)
+    assert application.config['APP_ENV'] == 'development'
+
+
+def test_test_config_remains_functional():
+    application = create_app(TestConfig)
+    assert application.config['TESTING'] is True
+    assert application.config['APP_ENV'] == 'test'

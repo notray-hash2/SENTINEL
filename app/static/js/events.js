@@ -297,7 +297,7 @@ async function handleClear(event) {
 async function load({ quiet = false } = {}) {
     if (!quiet) {
         clearContainer(eventsBody);
-        emptyRow(eventsBody, 7, 'Loading…');
+        emptyRow(eventsBody, 9, 'Loading…');
     }
 
     try {
@@ -318,7 +318,7 @@ async function load({ quiet = false } = {}) {
         // connection is down; this table only stops claiming to be current.
         if (panelFailed(eventsBody)) {
             clearContainer(eventsBody);
-            emptyRow(eventsBody, 7, `Error loading events: ${err.message}`);
+            emptyRow(eventsBody, 9, `Error loading events: ${err.message}`);
         }
     }
 }
@@ -327,7 +327,7 @@ function render(events) {
     clearContainer(eventsBody);
 
     if (events.length === 0) {
-        emptyRow(eventsBody, 7, 'No events stored yet. Import a sample log above to get started.');
+        emptyRow(eventsBody, 9, 'No events stored yet. Import a sample log above to get started.');
         countLabel.textContent = '0 events';
         return;
     }
@@ -339,6 +339,7 @@ function render(events) {
         const row = createEl('tr', [], '', eventsBody);
 
         createEl('td', ['text-nowrap', 'small'], formatTime(event.timestamp), row);
+        createEl('td', ['small'], event.application_name || '-', row);
         createEl('td', ['small'], event.host_name, row);
 
         const typeCell = createEl('td', [], '', row);
@@ -347,6 +348,12 @@ function render(events) {
 
         createEl('td', ['font-monospace', 'small'], event.source_ip || '-', row);
         createEl('td', ['small'], event.username || '-', row);
+        const httpMetadata = [
+            event.http_method,
+            event.http_status_code ? String(event.http_status_code) : null,
+            event.request_path,
+        ].filter(Boolean).join(' ');
+        createEl('td', ['small', 'font-monospace'], httpMetadata || '-', row);
         createEl('td', ['small', 'text-truncate'], event.message || '', row).style.maxWidth = '340px';
         createEl('td', ['small', 'text-muted'], event.origin, row);
     });
@@ -364,6 +371,15 @@ function eventTypeClasses(eventType) {
             return ['bg-warning', 'text-dark'];
         case 'SUCCESSFUL_LOGIN':
             return ['bg-success'];
+        case 'SUSPICIOUS_REQUEST':
+            return ['bg-danger'];
+        case 'HTTP_REQUEST':
+            return ['bg-info'];
+        case 'HTTP_ERROR':
+            return ['bg-warning', 'text-dark'];
+        case 'LOGOUT':
+        case 'PASSWORD_CHANGE':
+            return ['bg-primary'];
         // Post-compromise activity: privilege, persistence, anti-forensics.
         case 'ACCOUNT_LOCKOUT':
         case 'AUDIT_LOG_CLEARED':

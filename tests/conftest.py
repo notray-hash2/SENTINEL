@@ -31,6 +31,7 @@ def app(tmp_path):
     application = create_app(IsolatedConfig)
 
     with application.app_context():
+        db.create_all()
         yield application
         db.session.remove()
         db.drop_all()
@@ -44,8 +45,18 @@ def client(app):
 @pytest.fixture
 def admin(app):
     """An administrator account for login tests."""
-    user = User(username=ADMIN_USERNAME)
+    user = User(username=ADMIN_USERNAME, role='ADMIN')
     user.set_password(ADMIN_PASSWORD)
+    db.session.add(user)
+    db.session.commit()
+    return user
+
+
+@pytest.fixture
+def analyst(app):
+    """A least-privilege analyst account for RBAC tests."""
+    user = User(username='testanalyst', role='ANALYST')
+    user.set_password('analyst-password-123')
     db.session.add(user)
     db.session.commit()
     return user

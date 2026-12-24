@@ -1,23 +1,28 @@
 /**
  * Administration panel: host management and the Threat Intelligence registry.
  */
-import { createEl, clearContainer, notify, formatTime } from './dom.js';
+import { createEl, clearContainer, emptyRow, notify, formatTime } from './dom.js';
 import {
     fetchHosts, createHost, updateHost, removeHost, triggerLogFetch,
     testHostConnection, fetchIPs, createIP, updateIP, removeIP,
     fetchSchedulerStatus, runSchedulerNow,
     fetchWatchedPaths, createWatchedPath, removeWatchedPath,
     runIntegrityScan, resetBaseline,
+    fetchIntegrations, createIntegration, revokeIntegration, regenerateIntegration,
 } from './api.js';
 
 const hostsContainer = document.getElementById('hostsListAdmin');
 const hostForm = document.getElementById('hostForm');
 const ipContainer = document.getElementById('ipListAdmin');
 const ipForm = document.getElementById('ipForm');
+const integrationsTableBody = document.getElementById('integrationsTableBody');
+const integrationForm = document.getElementById('createIntegrationForm');
 
 let hostModal = null;
 let ipModal = null;
 let fimModal = null;
+let createIntegrationModal = null;
+let integrationCredentialModal = null;
 // The host whose watched paths the integrity dialog is currently showing.
 let fimHost = null;
 
@@ -31,8 +36,20 @@ export async function initAdmin() {
     const fimModalEl = document.getElementById('fileIntegrityModal');
     if (fimModalEl) fimModal = new bootstrap.Modal(fimModalEl);
 
+    const createIntegrationModalEl = document.getElementById('createIntegrationModal');
+    if (createIntegrationModalEl) {
+        createIntegrationModal = new bootstrap.Modal(createIntegrationModalEl);
+    }
+
+    const credentialModalEl = document.getElementById('integrationCredentialModal');
+    if (credentialModalEl) {
+        integrationCredentialModal = new bootstrap.Modal(credentialModalEl);
+        credentialModalEl.addEventListener('hidden.bs.modal', clearIntegrationCredential);
+    }
+
     if (hostForm) hostForm.addEventListener('submit', handleAddHost);
     if (ipForm) ipForm.addEventListener('submit', handleAddIP);
+    if (integrationForm) integrationForm.addEventListener('submit', handleCreateIntegration);
 
     bindClick('saveHostBtn', handleSaveHost);
     bindClick('scanNowBtn', handleScanNow);
@@ -43,6 +60,9 @@ export async function initAdmin() {
     bindClick('saveIPBtn', handleSaveIP);
     bindClick('refreshHostsBtn', refreshHosts);
     bindClick('refreshIPsBtn', refreshIPs);
+    bindClick('refreshIntegrationsBtn', refreshIntegrations);
+    bindClick('createIntegrationBtn', openCreateIntegrationModal);
+    bindClick('copyIntegrationCredentialBtn', copyIntegrationCredential);
 
     const runNowBtn = document.getElementById('runSchedulerBtn');
     if (runNowBtn) {
@@ -51,11 +71,188 @@ export async function initAdmin() {
 
     if (hostsContainer) await refreshHosts();
     if (ipContainer) await refreshIPs();
+    if (integrationsTableBody) await refreshIntegrations();
 }
 
 function bindClick(id, handler) {
     const el = document.getElementById(id);
     if (el) el.addEventListener('click', handler);
+}
+
+// ======================= EXTERNAL INTEGRATIONS =======================
+
+async function refreshIntegrations() {
+    clearContainer(integrationsTableBody);
+    try {
+        const [integrations, hosts] = await Promise.all([
+            fetchIntegrations(),
+            fetchHosts(),
+        ]);
+        populateIntegrationHosts(hosts);
+        if (integrations.length === 0) {
+            emptyRow(integrationsTableBody, 7, 'No integrations have been created.');
+            return;
+        }
+        integrations.forEach(renderIntegrationRow);
+    } catch (err) {
+        emptyRow(integrationsTableBody, 7, `Unable to load integrations: ${err.message}`);
+    }
+}
+
+function populateIntegrationHosts(hosts) {
+    const select = document.getElementById('integrationHost');
+    if (!select) return;
+
+    clearContainer(select);
+    createEl('option', [], 'Select a host', select).value = '';
+    hosts.forEach((host) => {
+        const option = createEl('option', [],
+            `${host.hostname} (${host.ip_address})`, select);
+        option.value = host.id;
+    });
+    select.disabled = hosts.length === 0;
+}
+
+function openCreateIntegrationModal() {
+    const hostSelect = document.getElementById('integrationHost');
+    if (!hostSelect || hostSelect.options.length <= 1) {
+        notify('Add a monitored host before creating an integration.', 'warning');
+        return;
+    }
+    integrationForm.reset();
+    createIntegrationModal.show();
+}
+
+function renderIntegrationRow(integration) {
+    const row = createEl('tr', [], '', integrationsTableBody);
+    createEl('td', ['fw-semibold'], integration.name, row);
+    createEl('td', [], integration.host_name || 'Unknown host', row);
+    createEl('td', ['font-monospace'], integration.credential_prefix, row);
+
+    const active = integration.active && !integration.revoked_at;
+    const statusCell = createEl('td', [], '', row);
+    createEl('span', ['badge', active ? 'bg-success' : 'bg-secondary'],
+        active ? 'Active' : 'Revoked', statusCell);
+
+    createEl('td', ['text-nowrap'], formatTime(integration.created_at), row);
+    createEl('td', ['text-nowrap'], formatTime(integration.last_used_at), row);
+
+    const actions = createEl('td', ['text-nowrap'], '', row);
+    const regenerateBtn = createEl('button',
+        ['btn', 'btn-sm', 'btn-outline-primary', 'me-1'], 'Regenerate', actions);
+    regenerateBtn.type = 'button';
+    regenerateBtn.addEventListener('click', () =>
+        handleRegenerateIntegration(integration, regenerateBtn));
+
+    if (active) {
+        const revokeBtn = createEl('button',
+            ['btn', 'btn-sm', 'btn-outline-danger'], 'Revoke', actions);
+        revokeBtn.type = 'button';
+        revokeBtn.addEventListener('click', () =>
+            handleRevokeIntegration(integration, revokeBtn));
+    }
+}
+
+async function handleCreateIntegration(event) {
+    event.preventDefault();
+    const submitBtn = document.getElementById('submitIntegrationBtn');
+    if (submitBtn.disabled) return;
+
+    submitBtn.disabled = true;
+    const originalText = submitBtn.textContent;
+    submitBtn.textContent = 'Creating…';
+    try {
+        const result = await createIntegration({
+            name: document.getElementById('integrationName').value,
+            host_id: Number(document.getElementById('integrationHost').value),
+        });
+        if (!result || typeof result.credential !== 'string') {
+            throw new Error('The integration was created, but no credential was returned.');
+        }
+
+        integrationForm.reset();
+        await refreshIntegrations();
+        const modalEl = document.getElementById('createIntegrationModal');
+        if (modalEl.classList.contains('show')) {
+            modalEl.addEventListener('hidden.bs.modal', () => {
+                showIntegrationCredential(result.credential);
+            }, { once: true });
+            createIntegrationModal.hide();
+        } else {
+            showIntegrationCredential(result.credential);
+        }
+        notify('Integration created.', 'success');
+    } catch (err) {
+        notify(err.message, 'danger');
+    } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = originalText;
+    }
+}
+
+async function handleRevokeIntegration(integration, button) {
+    if (button.disabled || !window.confirm(
+        `Revoke integration "${integration.name}"? Its credential will stop working.`
+    )) return;
+
+    button.disabled = true;
+    try {
+        await revokeIntegration(integration.id);
+        notify(`Integration "${integration.name}" revoked.`, 'success');
+        await refreshIntegrations();
+    } catch (err) {
+        notify(err.message, 'danger');
+        button.disabled = false;
+    }
+}
+
+async function handleRegenerateIntegration(integration, button) {
+    if (button.disabled || !window.confirm(
+        `Regenerate credentials for "${integration.name}"? The current credential will stop working.`
+    )) return;
+
+    button.disabled = true;
+    try {
+        const result = await regenerateIntegration(integration.id);
+        if (!result || typeof result.credential !== 'string') {
+            throw new Error('The credential was regenerated, but no credential was returned.');
+        }
+        await refreshIntegrations();
+        showIntegrationCredential(result.credential);
+        notify(`Credentials for "${integration.name}" regenerated.`, 'success');
+    } catch (err) {
+        notify(err.message, 'danger');
+        button.disabled = false;
+    }
+}
+
+function showIntegrationCredential(credential) {
+    const field = document.getElementById('integrationCredential');
+    const copyStatus = document.getElementById('credentialCopyStatus');
+    field.value = credential;
+    copyStatus.textContent = '';
+    integrationCredentialModal.show();
+}
+
+function clearIntegrationCredential() {
+    const field = document.getElementById('integrationCredential');
+    const copyStatus = document.getElementById('credentialCopyStatus');
+    if (field) field.value = '';
+    if (copyStatus) copyStatus.textContent = '';
+}
+
+async function copyIntegrationCredential() {
+    const field = document.getElementById('integrationCredential');
+    const copyStatus = document.getElementById('credentialCopyStatus');
+    try {
+        await navigator.clipboard.writeText(field.value);
+        copyStatus.textContent = 'Copied to clipboard.';
+    } catch (err) {
+        field.focus();
+        field.select();
+        copyStatus.textContent =
+            'Copy was blocked by the browser. The credential is selected; copy it manually.';
+    }
 }
 
 // ======================= HOST MANAGEMENT =======================

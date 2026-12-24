@@ -9,9 +9,11 @@ one more often than its interval, never let one broken host stop the rest,
 and never leave a failing host retrying on every single tick.
 """
 from datetime import timedelta
+import threading
 
 import pytest
 
+from app import create_app
 from app.extensions import db
 from app.models import (
     DEFAULT_POLL_INTERVAL_SECONDS,
@@ -21,12 +23,47 @@ from app.models import (
     utcnow,
 )
 from app.services.scheduler import CollectionScheduler
+from app.services.scheduler import get_scheduler
+from config import TestConfig
 
 
 @pytest.fixture
 def scheduler(app):
     """A scheduler bound to the test app, driven by hand rather than by a thread."""
     return CollectionScheduler(app)
+
+
+@pytest.fixture
+def enabled_scheduler_app(tmp_path, monkeypatch, request):
+    options = getattr(request, 'param', {})
+    if options.get('reloader') == 'parent':
+        monkeypatch.delenv('WERKZEUG_RUN_MAIN', raising=False)
+    elif options.get('reloader') == 'child':
+        monkeypatch.setenv('WERKZEUG_RUN_MAIN', 'true')
+
+    started = threading.Event()
+
+    def wait_for_stop(scheduler):
+        started.set()
+        scheduler._stop.wait()
+
+    monkeypatch.setattr(CollectionScheduler, '_run', wait_for_stop)
+
+    class EnabledSchedulerConfig(TestConfig):
+        SCHEDULER_ENABLED = True
+        DEBUG = options.get('debug', False)
+        STORAGE_FOLDER = tmp_path / 'storage'
+        SAMPLES_FOLDER = tmp_path / 'samples'
+
+    application = create_app(EnabledSchedulerConfig)
+    yield application, started
+
+    scheduler = get_scheduler(application)
+    if scheduler is not None:
+        scheduler.stop()
+    with application.app_context():
+        db.session.remove()
+        db.engine.dispose()
 
 
 def _host(hostname='Lab-PC', ip='192.168.100.90', **kwargs):
@@ -324,6 +361,87 @@ def test_the_scheduler_is_not_started_by_the_test_configuration(app):
     failures that had nothing to do with the test being run.
     """
     from app.services.scheduler import get_scheduler
+
+    assert app.config['SCHEDULER_ENABLED'] is False
+    assert get_scheduler(app).running is False
+
+
+def test_enabled_scheduler_is_attached_but_not_started_during_app_creation(
+        enabled_scheduler_app):
+    app, started = enabled_scheduler_app
+    scheduler = get_scheduler(app)
+
+    assert scheduler is not None
+    assert scheduler.running is False
+    assert started.is_set() is False
+
+
+def test_cli_command_that_loads_app_does_not_start_scheduler(
+        enabled_scheduler_app):
+    app, started = enabled_scheduler_app
+
+    @app.cli.command('load-without-request')
+    def load_without_request():
+        pass
+
+    result = app.test_cli_runner().invoke(args=['load-without-request'])
+
+    assert result.exit_code == 0
+    assert get_scheduler(app).running is False
+    assert started.is_set() is False
+
+
+def test_first_request_starts_scheduler_and_later_requests_reuse_thread(
+        enabled_scheduler_app):
+    app, started = enabled_scheduler_app
+    scheduler = get_scheduler(app)
+
+    with app.test_client() as client:
+        assert client.get('/not-found').status_code == 404
+        assert started.wait(timeout=1)
+        thread = scheduler._thread
+        assert scheduler.running is True
+
+        assert client.get('/not-found').status_code == 404
+        assert scheduler._thread is thread
+        assert scheduler.running is True
+
+
+@pytest.mark.parametrize(
+    'enabled_scheduler_app',
+    [{'debug': True, 'reloader': 'parent'}],
+    indirect=True,
+)
+def test_debug_reloader_parent_does_not_start_scheduler(enabled_scheduler_app):
+    app, started = enabled_scheduler_app
+    scheduler = get_scheduler(app)
+    with app.test_client() as client:
+        assert client.get('/not-found').status_code == 404
+
+    assert scheduler.running is False
+    assert started.is_set() is False
+
+
+@pytest.mark.parametrize(
+    'enabled_scheduler_app',
+    [{'debug': True, 'reloader': 'child'}],
+    indirect=True,
+)
+def test_debug_reloader_child_starts_scheduler_on_request(enabled_scheduler_app):
+    app, started = enabled_scheduler_app
+    scheduler = get_scheduler(app)
+    with app.test_client() as client:
+        assert client.get('/not-found').status_code == 404
+        assert started.wait(timeout=1)
+
+    assert scheduler.running is True
+
+
+def test_disabled_scheduler_remains_stopped_after_request(app):
+    from app.services.scheduler import get_scheduler
+
+    with app.test_client() as client:
+        assert client.get('/not-found').status_code == 404
 
     assert app.config['SCHEDULER_ENABLED'] is False
     assert get_scheduler(app).running is False

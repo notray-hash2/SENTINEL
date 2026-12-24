@@ -37,6 +37,8 @@ from app.validators import (
     validate_poll_interval,
     validate_text,
 )
+from app.services.authorization import admin_required
+from app.services.audit import audit
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +55,7 @@ def get_hosts():
 
 
 @api_bp.route('/hosts', methods=['POST'])
-@login_required
+@admin_required
 def add_host():
     data = request.get_json(silent=True) or {}
 
@@ -77,12 +79,13 @@ def add_host():
         fim_enabled=validate_bool(data.get('fim_enabled', False), 'fim_enabled'),
     )
     db.session.add(host)
+    audit('host_created', 'host', host.id, f"Host {hostname} created")
     db.session.commit()
     return jsonify(host.to_dict()), 201
 
 
 @api_bp.route('/hosts/<int:host_id>', methods=['PUT'])
-@login_required
+@admin_required
 def update_host(host_id):
     host = Host.query.get_or_404(host_id)
     data = request.get_json(silent=True) or {}
@@ -131,15 +134,17 @@ def update_host(host_id):
     if 'fim_enabled' in data:
         host.fim_enabled = validate_bool(data['fim_enabled'], 'fim_enabled')
 
+    audit('host_updated', 'host', host.id)
     db.session.commit()
     return jsonify(host.to_dict()), 200
 
 
 @api_bp.route('/hosts/<int:host_id>', methods=['DELETE'])
-@login_required
+@admin_required
 def delete_host(host_id):
     host = Host.query.get_or_404(host_id)
     db.session.delete(host)
+    audit('host_deleted', 'host', host.id, f"Host {host.hostname} deleted")
     db.session.commit()
     return jsonify({'message': 'Host removed'}), 200
 
@@ -149,7 +154,7 @@ def delete_host(host_id):
 # ------------------------------------------------------------------
 
 @api_bp.route('/hosts/<int:host_id>/ssh-info', methods=['GET'])
-@login_required
+@admin_required
 def get_ssh_info(host_id):
     host = Host.query.get_or_404(host_id)
 
@@ -184,7 +189,7 @@ def get_ssh_info(host_id):
 
 
 @api_bp.route('/hosts/<int:host_id>/windows-info', methods=['GET'])
-@login_required
+@admin_required
 def get_windows_info(host_id):
     import psutil
 
@@ -225,7 +230,7 @@ def get_windows_info(host_id):
 # ------------------------------------------------------------------
 
 @api_bp.route('/hosts/<int:host_id>/logs', methods=['POST'])
-@login_required
+@admin_required
 def fetch_logs(host_id):
     """
     Collect authentication logs for a host and run them through the analysis
@@ -241,7 +246,7 @@ def fetch_logs(host_id):
 
 
 @api_bp.route('/hosts/<int:host_id>/test', methods=['POST'])
-@login_required
+@admin_required
 def test_connection(host_id):
     """
     Check a host stage by stage and report each one separately.

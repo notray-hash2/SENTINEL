@@ -24,10 +24,14 @@ from app.services.detection import DetectionEngine
 EVENT_FIELDS = ('timestamp', 'alert_type', 'source_ip', 'user', 'message', 'raw_log')
 
 
+class ClientEventConflict(ValueError):
+    """A client reused an event UUID for a different normalized event."""
+
+
 class LogAnalyzer:
 
     @staticmethod
-    def ingest(events, host_id, origin='COLLECTED', archive=True):
+    def ingest(events, host_id, origin='COLLECTED', archive=True, integration_id=None):
         """
         Run a batch of normalized event dicts through the full pipeline.
 
@@ -37,6 +41,7 @@ class LogAnalyzer:
             origin:  COLLECTED, IMPORTED or SYNTHETIC — recorded on each event
                      so the dashboard can distinguish demo data from live data.
             archive: write a Parquet copy for forensic retention.
+            integration_id: authenticated external integration, if applicable.
 
         Returns a summary dict describing what was stored and detected.
         """
@@ -46,7 +51,11 @@ class LogAnalyzer:
                 'events_stored': 0,
                 'duplicates_skipped': 0,
                 'archive_file': None,
-                'alerts': {'R-01': 0, 'R-02': 0, 'R-03': 0, 'R-04': 0, 'total': 0},
+                'alerts': {
+                    'R-01': 0, 'R-02': 0, 'R-03': 0, 'R-04': 0, 'R-05': 0,
+                    'R-06': 0, 'R-07': 0, 'R-08': 0, 'R-09': 0, 'R-10': 0,
+                    'R-11': 0, 'R-12': 0, 'R-13': 0, 'total': 0,
+                },
             }
 
         archive_file = None
@@ -61,10 +70,12 @@ class LogAnalyzer:
                         origin=origin,
                     )
                 )
-                db.session.commit()
 
-        stored, skipped = LogAnalyzer.store_events(events, host_id, origin=origin)
+        stored, skipped = LogAnalyzer.store_events(
+            events, host_id, origin=origin, integration_id=integration_id
+        )
         alerts = DetectionEngine.run()
+        db.session.commit()
 
         return {
             'events_received': len(events),
@@ -75,26 +86,30 @@ class LogAnalyzer:
         }
 
     @staticmethod
-    def store_events(events, host_id, origin='COLLECTED'):
+    def store_events(events, host_id, origin='COLLECTED', integration_id=None):
         """
         Persist normalized event dicts as Event rows.
 
-        Collectors fetch by time window, so the same log line can legitimately
-        arrive twice. Events are therefore de-duplicated on the natural key
-        (host, timestamp, type, source IP, username, file path). The device
-        name is deliberately not part of that key: it is descriptive detail
-        carried alongside an event, not something that makes two records
-        distinct. The file path is the opposite case -- two files changing in
-        the same second are two findings, so it has to distinguish them. It is
-        NULL for every source except file-integrity scanning, which leaves the
-        key unchanged for everything that existed before.
+        Collectors fetch by time window, so identical evidence can arrive
+        twice. External integrations should provide a stable client event ID,
+        unique within that integration. Reusing an ID for different normalized
+        evidence is a conflict. Legacy sources without IDs use a natural key
+        containing all persisted evidence fields so distinct findings are not
+        collapsed merely because their timestamps and sources match. Ingestion
+        origin is intentionally excluded so identical collector/import records
+        retain the prior cross-origin deduplication behavior.
 
         Returns (stored_count, duplicates_skipped).
         """
-        existing = {
-            (e.timestamp, e.event_type, e.source_ip, e.username, e.file_path)
-            for e in Event.query.filter_by(host_id=host_id).all()
-        }
+        existing = set()
+        existing_client_events = {}
+        for event in Event.query.filter_by(host_id=host_id).all():
+            key = _event_record_key(event)
+            existing.add(key)
+            if event.integration_id is not None and event.client_event_id:
+                existing_client_events[
+                    (event.integration_id, event.client_event_id)
+                ] = (event, key)
 
         stored = 0
         skipped = 0
@@ -105,14 +120,25 @@ class LogAnalyzer:
             source_ip = _clean(raw.get('source_ip'))
             username = _clean(raw.get('user'))
             file_path = _clean(raw.get('file_path'))
-
-            key = (timestamp, event_type, source_ip, username, file_path)
-            if key in existing:
+            client_event_id = _clean(raw.get('client_event_id'))
+            key = _event_input_key(
+                raw, host_id, integration_id, timestamp=timestamp,
+                event_type=event_type, source_ip=source_ip, username=username,
+            )
+            external_id = (integration_id, client_event_id)
+            if client_event_id and external_id in existing_client_events:
+                _, previous_key = existing_client_events[external_id]
+                if previous_key != key:
+                    raise ClientEventConflict(
+                        'client_event_id was already used for different event data'
+                    )
+                skipped += 1
+                continue
+            if not client_event_id and key in existing:
                 skipped += 1
                 continue
 
-            db.session.add(
-                Event(
+            event = Event(
                     host_id=host_id,
                     timestamp=timestamp,
                     event_type=event_type,
@@ -125,15 +151,30 @@ class LogAnalyzer:
                     device_name=_clean(raw.get('device_name')),
                     # Only file-integrity findings supply this.
                     file_path=file_path,
+                    integration_id=integration_id,
+                    client_event_id=client_event_id,
+                    http_method=_clean(raw.get('http_method')),
+                    request_path=_clean(raw.get('request_path')),
+                    http_status_code=raw.get('http_status_code'),
                     origin=origin,
                     ingested_at=utcnow(),
                 )
-            )
+            db.session.add(event)
+            db.session.flush()
+            event.integrity_hash = event.compute_integrity_hash()
             existing.add(key)
+            if client_event_id:
+                existing_client_events[external_id] = (event, key)
             stored += 1
 
-        db.session.commit()
         return stored, skipped
+
+    @staticmethod
+    def client_event_matches(existing, raw, host_id, integration_id):
+        """Whether a stored UUID event is an exact normalized retry."""
+        return _event_record_key(existing) == _event_input_key(
+            raw, host_id, integration_id
+        )
 
     @staticmethod
     def analyze_parquet(filename, host_id, origin='COLLECTED'):
@@ -197,3 +238,42 @@ def _clean(value):
 
     text = str(value).strip()
     return text or None
+
+
+def _event_input_key(
+        raw, host_id, integration_id, *, timestamp=None, event_type=None,
+        source_ip=None, username=None):
+    """Canonical evidence key shared by replay IDs and legacy deduplication."""
+    return (
+        host_id,
+        integration_id,
+        timestamp if timestamp is not None else _normalize_timestamp(raw.get('timestamp')),
+        event_type if event_type is not None else _clean(raw.get('alert_type')),
+        source_ip if source_ip is not None else _clean(raw.get('source_ip')),
+        username if username is not None else _clean(raw.get('user')),
+        _clean(raw.get('message')),
+        _clean(raw.get('raw_log')),
+        _clean(raw.get('device_name')),
+        _clean(raw.get('file_path')),
+        _clean(raw.get('http_method')),
+        _clean(raw.get('request_path')),
+        raw.get('http_status_code'),
+    )
+
+
+def _event_record_key(event):
+    return (
+        event.host_id,
+        event.integration_id,
+        event.timestamp,
+        event.event_type,
+        event.source_ip,
+        event.username,
+        event.message,
+        event.raw_log,
+        event.device_name,
+        event.file_path,
+        event.http_method,
+        event.request_path,
+        event.http_status_code,
+    )

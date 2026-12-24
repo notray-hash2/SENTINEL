@@ -24,10 +24,9 @@ This module is deliberately dependency-free reference data. Nothing here
 queries the database or imports the application, so the models, the API and
 the documentation build can all read from it without an import cycle.
 
-Mappings are to ATT&CK Enterprise. Where a rule could reasonably be tagged
-with more than one technique the closest single one is used and the others are
-named in `rationale`, because a rule that claims four techniques makes the
-coverage picture look better than it really is.
+Mappings are to ATT&CK Enterprise only where the event evidence supports one.
+Generic rate and application-reported heuristics remain intentionally unmapped
+rather than suggesting a more specific behavior than SENTINEL can establish.
 """
 
 # ATT&CK tactics, in the order an intrusion tends to move through them. The
@@ -71,6 +70,8 @@ class RuleInfo:
         as T1070.001 resolves to its parent page plus the sub-technique path,
         which is how attack.mitre.org is laid out.
         """
+        if not self.technique_id:
+            return None
         parts = self.technique_id.split('.')
         return 'https://attack.mitre.org/techniques/{}/'.format('/'.join(parts))
 
@@ -188,6 +189,32 @@ RULES = {
             'intruder persists (T1554), which is why the alert names the file '
             'and not only the host.',
         ),
+        RuleInfo(
+            'R-11', 'Distributed Account Failures',
+            'Repeated failures against one account from multiple public or '
+            'internal source addresses within the authentication failure window.',
+            'T1110', 'Brute Force', 'Credential Access',
+            'The observable evidence is repeated failed authentication against '
+            'one account from several addresses; it supports a general brute '
+            'force mapping but does not establish credential stuffing.',
+        ),
+        RuleInfo(
+            'R-12', 'HTTP Request Burst',
+            'One application, source, event type, method and normalized path '
+            'exceeded the HTTP event threshold within a short time window.',
+            None, None, None,
+            'Request volume alone is not enough to assert scanning or an '
+            'exploit technique, so this heuristic is deliberately unmapped.',
+        ),
+        RuleInfo(
+            'R-13', 'Application-Reported Suspicious Request',
+            'A registered application reported a request as suspicious and '
+            'provided its method and path.',
+            None, None, None,
+            'The application signal does not identify a specific attack '
+            'technique; SENTINEL records the report without inferring SQL '
+            'injection, cross-site scripting, or another exploit.',
+        ),
     )
 }
 
@@ -214,5 +241,5 @@ def tactics_in_order():
     Tactics no rule maps to are left out: claiming a column the system cannot
     fill would misrepresent coverage, which is the opposite of the point.
     """
-    covered = {rule.tactic for rule in RULES.values()}
+    covered = {rule.tactic for rule in RULES.values() if rule.tactic}
     return [tactic for tactic in TACTIC_ORDER if tactic in covered]

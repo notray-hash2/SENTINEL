@@ -2,6 +2,8 @@
 from flask import Blueprint, render_template
 from flask_login import login_required
 
+from app.services.authorization import admin_required
+
 ui_bp = Blueprint('ui', __name__)
 
 
@@ -27,7 +29,7 @@ def events():
 
 
 @ui_bp.route('/config')
-@login_required
+@admin_required
 def config():
     """Administration panel: host management and the Threat Intel registry."""
     return render_template('config.html')

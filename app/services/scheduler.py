@@ -265,7 +265,7 @@ class CollectionScheduler:
 
 def init_scheduler(app):
     """
-    Attach a scheduler to the application and start it if configured to run.
+    Attach a scheduler and start it on the first request if configured to run.
 
     The instance is stored on the app either way, so the API can report an
     honest "not running" rather than pretending the feature is absent.
@@ -284,7 +284,10 @@ def init_scheduler(app):
         log.info('Skipping scheduler start in the reloader parent process')
         return scheduler
 
-    scheduler.start()
+    @app.before_request
+    def start_scheduler_on_request():
+        scheduler.start()
+
     return scheduler
 
 

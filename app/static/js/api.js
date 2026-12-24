@@ -111,6 +111,15 @@ export const createIP = (data) => request('/api/ips', { method: 'POST', body: js
 export const updateIP = (id, data) => request(`/api/ips/${id}`, { method: 'PUT', body: jsonBody(data) });
 export const removeIP = (id) => request(`/api/ips/${id}`, { method: 'DELETE' });
 
+// --- EXTERNAL INTEGRATIONS ---
+export const fetchIntegrations = () => request('/api/integrations');
+export const createIntegration = (data) =>
+    request('/api/integrations', { method: 'POST', body: jsonBody(data) });
+export const revokeIntegration = (id) =>
+    request(`/api/integrations/${id}/revoke`, { method: 'POST' });
+export const regenerateIntegration = (id) =>
+    request(`/api/integrations/${id}/regenerate`, { method: 'POST' });
+
 // --- ALERTS ---
 export function fetchAlerts(params = {}) {
     const query = new URLSearchParams(

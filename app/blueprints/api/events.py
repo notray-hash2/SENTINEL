@@ -6,6 +6,7 @@ event half of FR-06.
 """
 from flask import current_app, jsonify, request
 from flask_login import login_required
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.blueprints.api import api_bp
 from app.extensions import db
@@ -13,6 +14,8 @@ from app.models import Event, Host
 from app.services.detection import DetectionEngine
 from app.services.log_analyzer import LogAnalyzer
 from app.services.sample_loader import SampleLoader
+from app.services.authorization import admin_required
+from app.services.audit import audit
 
 MAX_PAGE_SIZE = 200
 
@@ -50,7 +53,7 @@ def get_events():
 
 
 @api_bp.route('/events/import', methods=['POST'])
-@login_required
+@admin_required
 def import_events():
     """
     Import sample log data for a host.
@@ -115,7 +118,7 @@ def list_samples():
 
 
 @api_bp.route('/events/samples/<path:name>', methods=['POST'])
-@login_required
+@admin_required
 def import_bundled_sample(name):
     """Import one of the bundled sample files by name."""
     folder = current_app.config.get('SAMPLES_FOLDER')
@@ -155,7 +158,7 @@ def import_bundled_sample(name):
 
 
 @api_bp.route('/detection/run', methods=['POST'])
-@login_required
+@admin_required
 def run_detection():
     """
     Re-apply the detection rules to events already in the database.
@@ -167,13 +170,21 @@ def run_detection():
     data = request.get_json(silent=True) or {}
     host_id = data.get('host_id')
 
-    if host_id:
-        host = _require_host(host_id)
-        if isinstance(host, tuple):
-            return host
-        host_id = host.id
+    try:
+        if host_id:
+            host = _require_host(host_id)
+            if isinstance(host, tuple):
+                return host
+            host_id = host.id
 
-    alerts = DetectionEngine.run(host_id=host_id)
+        alerts = DetectionEngine.run(host_id=host_id)
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify({
+            'error': 'Detection failed; database changes were rolled back.',
+        }), 500
+
     return jsonify({
         'message': f"Detection complete: {alerts['total']} new alert(s).",
         'alerts': alerts,
@@ -181,7 +192,7 @@ def run_detection():
 
 
 @api_bp.route('/events', methods=['DELETE'])
-@login_required
+@admin_required
 def clear_events():
     """Delete stored events (and their alerts). Used to reset a demonstration."""
     host_id = request.args.get('host_id', type=int)
@@ -194,6 +205,7 @@ def clear_events():
     # Deleting through the ORM lets the Alert cascade fire.
     for event in query.all():
         db.session.delete(event)
+    audit('security_events_deleted', 'event', host_id, f"Removed {removed} event record(s)")
     db.session.commit()
 
     return jsonify({'message': f"Removed {removed} event(s)", 'removed': removed}), 200

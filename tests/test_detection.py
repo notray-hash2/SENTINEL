@@ -8,6 +8,7 @@ exercising each of the four detection rules from Section 10.2 individually.
 from datetime import datetime, timedelta
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.extensions import db
 from app.models import Alert, Event, IPRegistry
@@ -79,6 +80,29 @@ def test_reingesting_the_same_logs_does_not_duplicate_events(app, host):
     assert second['events_stored'] == 0
     assert second['duplicates_skipped'] == first['events_stored']
     assert Event.query.count() == first['events_stored']
+
+
+def test_legacy_deduplication_remains_compatible_across_origins(app, host):
+    event = {
+        'timestamp': datetime(2026, 8, 12, 9, 0, 0),
+        'alert_type': 'FAILED_LOGIN',
+        'source_ip': ATTACKER_IP,
+        'user': 'root',
+        'message': 'Same evidence',
+        'raw_log': 'same raw line',
+    }
+
+    first = LogAnalyzer.ingest(
+        [event], host.id, origin='COLLECTED', archive=False,
+    )
+    repeated_from_import = LogAnalyzer.ingest(
+        [event], host.id, origin='IMPORTED', archive=False,
+    )
+
+    assert first['events_stored'] == 1
+    assert repeated_from_import['events_stored'] == 0
+    assert repeated_from_import['duplicates_skipped'] == 1
+    assert Event.query.count() == 1
 
 
 # ================================================================ TC-06 / R-01
@@ -227,6 +251,48 @@ def test_r03_escalates_after_the_ip_is_banned(app, host, base_time):
     after = DetectionEngine.run()
     assert after['R-03'] == 6
     assert Alert.query.filter_by(severity='HIGH').count() == 6
+
+
+def test_manual_detection_commits_r03_alert_and_prevents_duplicates(
+        auth_client, host, base_time):
+    event = make_event(host.id, base_time)
+    event.origin = 'EXTERNAL'
+    registry = IPRegistry(ip_address=ATTACKER_IP, status='UNKNOWN')
+    db.session.add(registry)
+    db.session.commit()
+
+    registry.status = 'BANNED'
+    db.session.commit()
+
+    response = auth_client.post('/api/detection/run', json={})
+
+    assert response.status_code == 200
+    assert response.get_json()['alerts']['R-03'] == 1
+    db.session.expire_all()
+    alert = Alert.query.filter_by(event_id=event.id, rule_id='R-03').one()
+    assert alert.severity == 'HIGH'
+
+    repeated = auth_client.post('/api/detection/run', json={})
+    assert repeated.status_code == 200
+    assert repeated.get_json()['alerts']['R-03'] == 0
+    assert Alert.query.filter_by(event_id=event.id, rule_id='R-03').count() == 1
+
+
+def test_manual_detection_rolls_back_on_database_error(
+        auth_client, host, banned_ip, base_time, monkeypatch):
+    event = make_event(host.id, base_time)
+    db.session.commit()
+
+    def fail_commit():
+        raise SQLAlchemyError('simulated commit failure')
+
+    monkeypatch.setattr(db.session, 'commit', fail_commit)
+    response = auth_client.post('/api/detection/run', json={})
+
+    assert response.status_code == 500
+    assert 'rolled back' in response.get_json()['error']
+    db.session.expire_all()
+    assert Alert.query.filter_by(event_id=event.id, rule_id='R-03').count() == 0
 
 
 def test_trusted_ip_suppresses_alerts(app, host, base_time):
@@ -549,3 +615,127 @@ def test_a_remote_burst_still_names_the_address(app, host, base_time):
 
     message = Alert.query.filter_by(rule_id='R-01').one().message
     assert f'from {ATTACKER_IP}' in message
+
+
+def test_r11_public_sources_raise_high_severity(app, host, base_time):
+    events = [
+        make_event(
+            host.id, base_time + timedelta(seconds=index),
+            ip='8.8.8.8' if index < 3 else '1.1.1.1',
+        )
+        for index in range(5)
+    ]
+
+    results = DetectionEngine.rule_11_account_failure_burst(events)
+
+    assert len(results) == 1
+    assert results[0].severity == 'HIGH'
+    assert results[0].alert_type == 'DISTRIBUTED_ACCOUNT_FAILURES'
+
+
+def test_r11_private_sources_raise_separate_internal_alert(app, host, base_time):
+    events = [
+        make_event(
+            host.id, base_time + timedelta(seconds=index),
+            ip='10.0.0.10' if index < 3 else '192.168.1.10',
+        )
+        for index in range(5)
+    ]
+
+    results = DetectionEngine.rule_11_account_failure_burst(events)
+
+    assert len(results) == 1
+    assert results[0].severity == 'MEDIUM'
+    assert results[0].alert_type == 'INTERNAL_DISTRIBUTED_ACCOUNT_FAILURES'
+
+
+def test_r11_ignores_loopback_reserved_and_invalid_sources(app, host, base_time):
+    sources = [
+        '127.0.0.1',
+        '127.0.0.2',
+        '169.254.1.1',
+        'fe80::1',
+        '240.0.0.1',
+        '::1',
+        'not-an-ip',
+        None,
+    ]
+    events = [
+        make_event(
+            host.id, base_time + timedelta(seconds=index), ip=source,
+        )
+        for index, source in enumerate(sources)
+    ]
+
+    assert DetectionEngine.rule_11_account_failure_burst(events) == []
+
+
+def test_r11_does_not_mix_public_and_internal_or_out_of_window_sources(
+        app, host, base_time):
+    mixed_scope_events = [
+        make_event(
+            host.id, base_time + timedelta(seconds=index),
+            ip=source,
+        )
+        for index, source in enumerate((
+            '8.8.8.8', '1.1.1.1', '8.8.8.8',
+            '10.0.0.10', '192.168.1.10',
+        ))
+    ]
+    assert DetectionEngine.rule_11_account_failure_burst(
+        mixed_scope_events
+    ) == []
+
+    outside_window_events = [
+        make_event(
+            host.id,
+            base_time + timedelta(seconds=index)
+            + (timedelta(minutes=11) if index >= 2 else timedelta()),
+            ip='8.8.8.8' if index % 2 == 0 else '1.1.1.1',
+        )
+        for index in range(5)
+    ]
+    assert DetectionEngine.rule_11_account_failure_burst(
+        outside_window_events
+    ) == []
+
+
+def test_r11_ignores_one_public_source_and_handles_non_string_ip(
+        app, host, base_time):
+    events = [
+        make_event(
+            host.id, base_time + timedelta(seconds=index),
+            ip='8.8.8.8',
+        )
+        for index in range(5)
+    ]
+    events.append(make_event(
+        host.id, base_time + timedelta(seconds=6), ip=123,
+    ))
+
+    assert DetectionEngine.rule_11_account_failure_burst(events) == []
+
+
+def test_r12_detects_separate_bursts_for_the_same_request_group(
+        app, host, base_time):
+    app.config['DETECTION_HTTP_REQUEST_THRESHOLD'] = 2
+    app.config['DETECTION_HTTP_REQUEST_WINDOW_SECONDS'] = 10
+    events = [
+        Event(
+            host_id=host.id,
+            timestamp=base_time + timedelta(seconds=offset),
+            event_type='HTTP_REQUEST',
+            source_ip='8.8.8.8',
+            http_method='GET',
+            request_path='/resource',
+        )
+        for offset in (0, 1, 20, 21)
+    ]
+
+    results = DetectionEngine.rule_12_http_request_burst(events)
+
+    assert len(results) == 2
+    assert [result.event.timestamp for result in results] == [
+        base_time + timedelta(seconds=1),
+        base_time + timedelta(seconds=21),
+    ]

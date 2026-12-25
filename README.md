@@ -2,20 +2,6 @@
 
 **A Web-Based Security Event Monitoring and Threat Detection System**
 
-Final Year Project — `FYCP/2K26/109`
-Institute of Mathematics & Computer Science (IMCS), University of Sindh, Jamshoro
-BS Computer Science
-
-| Role | Name | Roll No. |
-|---|---|---|
-| Group Leader | Yasir Parveez | 2K23/CSM/146 |
-| Group Member | Abdul Fatah | 2K23/CSM/03 |
-| Group Member | Mushahid Hussain | 2K23/CSM/100 |
-| Supervisor | Mr. Fiaz Ahmed Memon | — |
-
----
-
-## Overview
 
 Mini-SIEM is a lightweight, educational Security Information and Event
 Management (SIEM) prototype. It gives a lab administrator a single web

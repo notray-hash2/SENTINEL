@@ -271,7 +271,7 @@ def test_an_offset_is_described_the_way_a_timezone_is_written():
 
 
 # ---------------------------------------------------------------------------
-# What the dashboard displays: Pakistan Standard Time
+# What the dashboard displays: Philippine time
 # ---------------------------------------------------------------------------
 #
 # Storage stays UTC -- that is what the tests above are about. Display is a
@@ -281,35 +281,21 @@ def test_an_offset_is_described_the_way_a_timezone_is_written():
 # therefore pinned in configuration and published to the page, where
 # app/static/js/dom.js reads it.
 
-def test_the_display_timezone_defaults_to_pakistan():
-    """
-    The lab, the monitored hosts and the analysts are all in Pakistan, so a
-    freshly installed Mini-SIEM must read in PKT without anyone configuring
-    anything.
-    """
+def test_the_display_timezone_is_fixed_to_manila():
     from config import Config
 
-    assert Config.DISPLAY_TIMEZONE == 'Asia/Karachi'
+    assert Config.DISPLAY_TIMEZONE == 'Asia/Manila'
 
 
-def test_an_empty_setting_still_means_pakistan(monkeypatch):
-    """
-    .env.example ships the key with no value, so "copy the example to .env"
-    sets it to the empty string. Reading that as "use the browser's zone"
-    would switch Pakistan time off for everyone who followed the setup
-    instructions -- which is the one group that must not be caught out by it.
-    """
+@pytest.mark.parametrize('setting', ['', 'local', 'Asia/Karachi', 'Europe/London'])
+def test_display_timezone_cannot_be_overridden_by_environment(
+        monkeypatch, setting):
     import importlib
 
     import config
 
-    monkeypatch.setenv('MINISIEM_DISPLAY_TIMEZONE', '')
-    reloaded = importlib.reload(config)
-    try:
-        assert reloaded.Config.DISPLAY_TIMEZONE == 'Asia/Karachi'
-    finally:
-        monkeypatch.delenv('MINISIEM_DISPLAY_TIMEZONE')
-        importlib.reload(config)
+    monkeypatch.setenv('MINISIEM_DISPLAY_TIMEZONE', setting)
+    assert importlib.reload(config).Config.DISPLAY_TIMEZONE == 'Asia/Manila'
 
 
 def test_the_display_timezone_reaches_the_page(auth_client):
@@ -320,56 +306,17 @@ def test_the_display_timezone_reaches_the_page(auth_client):
     """
     html = auth_client.get('/').get_data(as_text=True)
 
-    assert '<meta name="display-timezone" content="Asia/Karachi">' in html
+    assert '<meta name="display-timezone" content="Asia/Manila">' in html
 
 
-def test_the_display_timezone_can_be_handed_back_to_the_browser(monkeypatch):
-    """
-    A deployment outside Pakistan needs a way out, and "unset the variable"
-    cannot be it -- an unset variable is what selects the default. The literal
-    word "local" is that way out.
-    """
-    import importlib
-
-    import config
-
-    monkeypatch.setenv('MINISIEM_DISPLAY_TIMEZONE', 'local')
-    reloaded = importlib.reload(config)
-    try:
-        assert reloaded.Config.DISPLAY_TIMEZONE == ''
-    finally:
-        monkeypatch.delenv('MINISIEM_DISPLAY_TIMEZONE')
-        importlib.reload(config)
-
-
-def test_a_named_zone_is_honoured(monkeypatch):
-    import importlib
-
-    import config
-
-    monkeypatch.setenv('MINISIEM_DISPLAY_TIMEZONE', 'Europe/London')
-    reloaded = importlib.reload(config)
-    try:
-        assert reloaded.Config.DISPLAY_TIMEZONE == 'Europe/London'
-    finally:
-        monkeypatch.delenv('MINISIEM_DISPLAY_TIMEZONE')
-        importlib.reload(config)
-
-
-def test_pakistan_time_is_five_hours_ahead_of_what_is_stored():
-    """
-    The arithmetic the dashboard performs, checked against the zone database
-    rather than a hard-coded five. Pakistan does not currently observe summer
-    time, but stating the check this way means the test still describes the
-    truth if that ever changes.
-    """
+def test_philippine_time_is_eight_hours_ahead_of_what_is_stored():
     from zoneinfo import ZoneInfo
 
     stored = datetime(2026, 8, 21, 20, 35, 42, tzinfo=timezone.utc)
 
-    displayed = stored.astimezone(ZoneInfo('Asia/Karachi'))
+    displayed = stored.astimezone(ZoneInfo('Asia/Manila'))
 
-    assert displayed.strftime('%d %b %Y, %H:%M:%S') == '22 Aug 2026, 01:35:42'
+    assert displayed.strftime('%d %b %Y, %H:%M:%S') == '22 Aug 2026, 04:35:42'
 
 
 # ---------------------------------------------------------------------------

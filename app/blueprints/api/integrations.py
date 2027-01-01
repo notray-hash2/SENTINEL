@@ -221,9 +221,14 @@ def _validate_event(payload):
         if (not isinstance(source, str) or not (1 <= len(source.strip()) <= 200)
                 or _has_control_characters(source)):
             return 'Invalid source length', 400
-        source_ip = source.strip()
+        try:
+            source_ip = str(ipaddress.ip_address(source.strip()))
+        except ValueError:
+            # Older integrations used `source` for labels as well as IPs.
+            # Keep accepting those payloads, but never store a label as an IP.
+            source_ip = None
     else:
-        return 'Missing required source field', 400
+        source_ip = None
 
     username = payload.get('user')
     if username is not None:

@@ -2,7 +2,7 @@ import os
 from datetime import datetime, timezone
 
 import requests
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 
 
 app = Flask(__name__)
@@ -16,10 +16,11 @@ def send_security_event():
     payload = {
         'timestamp': datetime.now(timezone.utc).isoformat(),
         'event_type': 'FAILED_LOGIN',
-        'source_ip': '203.0.113.10',
         'user': 'demo-user',
         'message': 'Demo authentication failure',
     }
+    if request.remote_addr:
+        payload['source_ip'] = request.remote_addr
 
     response = requests.post(
         SENTINEL_URL + '/api/ingest',

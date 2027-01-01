@@ -10,8 +10,8 @@
       <div>
         <h1 class="page-title mb-1">Security Events</h1>
         <p class="page-subtitle mb-0">
-          Normalized events extracted from collected or imported logs. These
-          are the records the detection rules run over.
+          Browse collected events and import or generate sample events for
+          testing and demonstration. Sample imports do not provide live monitoring.
         </p>
       </div>
       <span id="liveIndicator" class="live-pill" data-state="working">
@@ -22,7 +22,7 @@
     <!-- ================= IMPORT PANEL (FR-05) ================= -->
     <div class="panel mb-4">
       <div class="panel-head">
-        <h6 class="panel-title">Import sample logs</h6>
+        <h6 class="panel-title">Import or generate test events</h6>
       </div>
       <div class="panel-body">
 
@@ -52,8 +52,9 @@
           <!-- Bundled sample files -->
           <div class="tab-pane fade show active" id="tab-bundled">
             <p class="small text-muted">
-              Synthetic log files shipped with the project.
-              All source addresses are from reserved documentation ranges.
+              Import bundled synthetic logs as test events attributed to the
+              selected host. These samples do not represent live monitoring;
+              source addresses use reserved documentation ranges.
             </p>
             <div id="sampleList" class="list-group list-group-flush">
               <div class="text-muted small">Loading samples…</div>
@@ -63,8 +64,10 @@
           <!-- File upload -->
           <div class="tab-pane fade" id="tab-upload">
             <p class="small text-muted">
-              Accepts Linux <code>auth.log</code> text, a Windows Security log
-              CSV export, or JSON. The format is detected automatically.
+              Upload Linux <code>auth.log</code> text, a Windows Security log
+              CSV export, or normalized JSON to test the parser and detections.
+              The format is detected automatically; this does not enable live
+              collection.
             </p>
             <div class="input-group input-group-sm">
               <input type="file" id="uploadFile" class="form-control"
@@ -75,7 +78,10 @@
 
           <!-- Paste raw text -->
           <div class="tab-pane fade" id="tab-paste">
-            <p class="small text-muted">Paste raw log lines to parse them directly.</p>
+            <p class="small text-muted">
+              Paste log lines to parse and import test events for this host;
+              pasting does not start live collection.
+            </p>
             <textarea id="pasteArea" class="form-control form-control-sm font-monospace"
                       rows="6"
                       placeholder="Aug 12 09:14:02 lab-server sshd[2841]: Failed password for root from 203.0.113.50 port 51422 ssh2"></textarea>
@@ -85,8 +91,9 @@
           <!-- Synthetic generator -->
           <div class="tab-pane fade" id="tab-generate">
             <p class="small text-muted">
-              Generate a burst of failed logins from one source IP — enough to
-              cross the R-01 threshold, for a demonstration with no input file.
+              Generate synthetic failed logins from one source IP to demonstrate
+              detection (including the R-01 threshold), without a file or live
+              monitoring.
             </p>
             <div class="row g-2 align-items-end">
               <div class="col-sm-4">

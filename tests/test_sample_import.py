@@ -73,6 +73,14 @@ def test_iso_timestamps_are_parsed():
     assert events[0]['timestamp'].year == 2026
 
 
+def test_iso_timestamps_preserve_explicit_timezone_offsets():
+    line = '2026-08-12T09:14:02+08:00 lab-server sshd[1]: Failed password for root from 203.0.113.50 port 1 ssh2'
+    events = SampleLoader.parse_auth_log(line)
+
+    assert events[0]['timestamp'].utcoffset().total_seconds() == 8 * 60 * 60
+    assert events[0]['source_ip'] == '203.0.113.50'
+
+
 # ---------------------------------------------------------------- Windows CSV
 
 def test_parses_windows_security_csv():
@@ -214,6 +222,36 @@ def test_upload_import_creates_events(auth_client, host):
 
     assert response.status_code == 200
     assert response.get_json()['events_stored'] == 1
+
+
+def test_import_normalizes_offset_time_and_uses_selected_host(auth_client):
+    from app.extensions import db
+    from app.models import Host
+
+    target = Host(
+        hostname='Selected-target',
+        ip_address='192.0.2.50',
+        os_type='LINUX',
+    )
+    db.session.add(target)
+    db.session.commit()
+
+    response = auth_client.post('/api/events/import', json={
+        'host_id': target.id,
+        'content': (
+            '2026-08-12T09:14:02+08:00 lab-server sshd[1]: '
+            'Failed password for attendance-user from 203.0.113.50 port 1 ssh2'
+        ),
+    })
+
+    assert response.status_code == 200
+    event = Event.query.one()
+    assert event.host_id == target.id
+    assert event.timestamp.year == 2026
+    assert (event.timestamp.month, event.timestamp.day, event.timestamp.hour) == (
+        8, 12, 1
+    )
+    assert event.username == 'attendance-user'
 
 
 def test_generate_creates_a_burst_that_triggers_r01(auth_client, host):

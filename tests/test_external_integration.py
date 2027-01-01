@@ -44,7 +44,9 @@ def _payload(timestamp='2026-12-22T12:00:00Z', event_type='FAILED_LOGIN',
 
 
 def test_valid_credential_submits_external_event(auth_client, host):
-    credential, _ = _create_integration(auth_client, host)
+    credential, _ = _create_integration(
+        auth_client, host, name='MIMSA QR Attendance'
+    )
     response = auth_client.post(
         '/api/ingest',
         headers={'X-Integration-Credential': credential},
@@ -52,9 +54,117 @@ def test_valid_credential_submits_external_event(auth_client, host):
     )
     assert response.status_code == 201
     event = Event.query.one()
+    assert event.source_ip == '203.0.113.10'
+    assert event.username == 'portal-user'
     assert event.origin == 'EXTERNAL'
     assert event.integrity_hash
     assert event.verify_integrity() is True
+
+
+def test_application_label_is_not_stored_as_a_source_ip(auth_client, host):
+    credential, _ = _create_integration(
+        auth_client, host, name='MIMSA QR Attendance'
+    )
+    payload = _payload()
+    payload.pop('source_ip')
+    payload['source'] = 'MIMSA QR Attendance'
+    payload['user'] = 'attendance-user'
+    payload['message'] = 'Invalid credentials for attendance-user'
+
+    response = auth_client.post(
+        '/api/ingest',
+        headers={'X-Integration-Credential': credential},
+        json=payload,
+    )
+
+    assert response.status_code == 201
+    event = Event.query.one()
+    assert event.source_ip is None
+    assert event.username == 'attendance-user'
+    api_event = auth_client.get('/api/events').get_json()['events'][0]
+    assert api_event['source_ip'] is None
+    assert api_event['host_name'] == host.hostname
+    assert api_event['application_name'] == 'MIMSA QR Attendance'
+    assert api_event['event_type'] == 'FAILED_LOGIN'
+    assert api_event['username'] == 'attendance-user'
+    assert api_event['message'] == payload['message']
+
+
+def test_existing_non_ip_external_source_is_hidden_without_rewriting(auth_client, host):
+    legacy_event = Event(
+        host_id=host.id,
+        timestamp=datetime(2026, 12, 22, 12, 0),
+        event_type='FAILED_LOGIN',
+        source_ip='MIMSA QR Attendance',
+        username='portal-user',
+        message='Authentication failed',
+        origin='EXTERNAL',
+    )
+    db.session.add(legacy_event)
+    db.session.commit()
+
+    api_event = auth_client.get('/api/events').get_json()['events'][0]
+
+    assert api_event['source_ip'] is None
+    assert db.session.get(Event, legacy_event.id).source_ip == 'MIMSA QR Attendance'
+
+
+def test_ingest_accepts_missing_source_ip_without_fabricating_one(auth_client, host):
+    credential, _ = _create_integration(auth_client, host)
+    payload = _payload()
+    payload.pop('source_ip')
+
+    response = auth_client.post(
+        '/api/ingest',
+        headers={'X-Integration-Credential': credential},
+        json=payload,
+    )
+
+    assert response.status_code == 201
+    assert Event.query.one().source_ip is None
+
+
+def test_external_timestamp_offset_is_normalized_to_utc(auth_client, host):
+    credential, _ = _create_integration(auth_client, host)
+    response = auth_client.post(
+        '/api/ingest',
+        headers={'X-Integration-Credential': credential},
+        json=_payload(timestamp='2026-12-23T20:00:00+08:00'),
+    )
+
+    assert response.status_code == 201
+    event = Event.query.one()
+    assert event.timestamp == datetime(2026, 12, 23, 12, 0, 0)
+    api_event = auth_client.get('/api/events').get_json()['events'][0]
+    assert api_event['timestamp'] == '2026-12-23 12:00:00'
+
+
+def test_example_sender_uses_server_peer_and_ignores_forwarded_header(monkeypatch):
+    from examples import external_flask_app
+
+    sent = {}
+
+    class SentinelResponse:
+        status_code = 202
+
+        @staticmethod
+        def json():
+            return {'message': 'Event accepted'}
+
+    def capture_post(url, **kwargs):
+        sent.update(kwargs['json'])
+        return SentinelResponse()
+
+    monkeypatch.setattr(external_flask_app.requests, 'post', capture_post)
+    response = external_flask_app.app.test_client().post(
+        '/security-event',
+        headers={'X-Forwarded-For': '198.51.100.23'},
+    )
+
+    assert response.status_code == 202
+    assert sent['source_ip'] == '127.0.0.1'
+    assert sent['user'] == 'demo-user'
+    assert 'password' not in sent
 
 
 def test_missing_invalid_and_revoked_credentials_are_rejected(auth_client, host):
@@ -98,6 +208,9 @@ def test_integration_payload_validation(auth_client, host):
     }).status_code == 400
     assert auth_client.post('/api/ingest', headers=headers, json={
         **_payload(), 'event_type': 'NOT_REAL',
+    }).status_code == 400
+    assert auth_client.post('/api/ingest', headers=headers, json={
+        **_payload(), 'source_ip': 'MIMSA QR Attendance',
     }).status_code == 400
     malformed = auth_client.post(
         '/api/ingest',

@@ -56,12 +56,18 @@ response = requests.post(
 response.raise_for_status()
 ```
 
-Required fields are `timestamp`, `event_type`, `message`, and either
-`source_ip` or the legacy `source` field. `source_ip`, when used, must be a
-valid IPv4 or IPv6 address. The authenticated application is trusted to report
-this address; derive it from the connection or correctly configured trusted
-proxies, not an arbitrary client-supplied forwarding header. Timestamps should
-be ISO 8601 UTC. Optional fields are `user`, `raw_log`, `device_name`,
+Required fields are `timestamp`, `event_type`, and `message`. `source_ip` is
+optional and, when present, must be a valid IPv4 or IPv6 address. The legacy
+`source` field is still accepted; IP values are normalized, while non-IP labels
+are not stored as source IPs. If the client address is unavailable, omit the
+field; SENTINEL stores it as unknown rather than inventing an address. The
+authenticated application is responsible for reporting the originating
+client's address: use server-side request information, and trust forwarded
+headers only when they come from a specifically configured trusted proxy.
+Never blindly trust a caller-supplied `X-Forwarded-For` value or report the
+integration server's own address as the client. Timestamps should be ISO 8601
+with `Z` or an explicit UTC offset; SENTINEL normalizes offset timestamps to
+UTC before storage. Optional fields are `user`, `raw_log`, `device_name`,
 `file_path`, `client_event_id`, `http_method`, `request_path`, and
 `http_status_code`.
 
@@ -198,7 +204,10 @@ SENTINEL URL.
    parameters, and response status. Send one `HTTP_REQUEST` event per request
    when R-12 request-volume monitoring is desired; HTTP metadata attached to a
    login event is contextual and does not count as an HTTP request. Do not
-   include credentials or session data.
+   include credentials or session data. For a failed login, include the
+   attempted username and a concise failure message, never the submitted
+   password. Obtain the client IP from the MIMSA request context; do not use
+   SENTINEL's connection address, which would identify MIMSA's server.
 5. Use short timeouts and a bounded retry queue. Reuse the same event UUID for
    retries; do not generate a new ID when retrying. Never let failure to send
    telemetry change the user's authentication result.

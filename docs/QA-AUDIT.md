@@ -56,7 +56,7 @@ the row says so, because those are different kinds of evidence.
 | Connection-loss and recovery reporting | **New** | ✔ | n/a | n/a | n/a | ✔ | ✔ | Driven; see §3.3 | **PASS** |
 | Configurable refresh interval (2/5/10/30/off) | **New** | ✔ | n/a | n/a | n/a | n/a | ✔ | Driven | **PASS** |
 | MITRE ATT&CK rule catalogue and coverage panel | **New** | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | Automated + driven | **PASS** |
-| Pakistan Standard Time display | **New** | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | Automated + driven | **PASS** |
+| Philippine time display | **New** | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | Automated + driven | **PASS** |
 | UTC storage across both collectors | Existing (fixed) | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | Automated | **PASS** |
 | System-activity pipeline strip | **New** | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | Driven | **PASS** |
 | Security operations console styling | **New** | ✔ | n/a | n/a | n/a | n/a | ✔ | Driven (both themes) | **PASS** |
@@ -154,13 +154,12 @@ demonstration's events into the future. Any estimate outside the −12:00 to
 +14:00 range real timezones occupy is now reported and skipped rather than
 offered.
 
-### 3.6 A blank timezone setting would have disabled Pakistan time
+### 3.6 Displayed timestamps use Philippine time
 
-`.env.example` ships `MINISIEM_DISPLAY_TIMEZONE=` with no value, so the
-documented "copy the example to .env" set it to an empty string. Reading that
-as "use the browser's zone" would have switched PKT off for exactly the people
-who followed the setup instructions. An empty value now falls back to the
-default.
+All timestamps remain stored in UTC and are rendered in `Asia/Manila` (PHT,
+UTC+08:00), regardless of the browser's timezone. External ISO timestamps
+with explicit offsets are normalized to UTC before storage, so display
+conversion is applied once.
 
 ### 3.7 An unset refresh preference read as "off"
 

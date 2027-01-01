@@ -67,11 +67,11 @@ Every event, alert and scan is **stored in UTC**, so that a Windows PC in one
 country and a Linux server in another can be placed on the same timeline at
 all. What you see on screen is that stored time converted for display.
 
-The display is **Pakistan Standard Time (PKT, UTC+05:00)**, and every
+The display is **Philippine time (PHT, Asia/Manila, UTC+08:00)**, and every
 timestamp says so:
 
 ```
-22 Aug 2026, 01:35:42 PKT
+22 Aug 2026, 04:35:42 PHT
 ```
 
 The zone is part of the value on purpose. A time without its zone is not
@@ -79,23 +79,9 @@ evidence — if you copy a row into an incident report you have to be able to
 state when it happened without also having to remember how the dashboard was
 configured.
 
-It is pinned in configuration rather than taken from the browser, so a machine
+It is pinned to Asia/Manila rather than taken from the browser, so a machine
 whose clock is set to the wrong region cannot silently relabel every event on
 screen. The **Times** chip beside the Collector chip names the zone in use.
-
-To move the display, set an IANA zone name in `.env` and restart Flask:
-
-```
-MINISIEM_DISPLAY_TIMEZONE=Europe/London
-```
-
-Or hand it back to whatever the viewing machine is set to:
-
-```
-MINISIEM_DISPLAY_TIMEZONE=local
-```
-
-Leaving the setting blank keeps Pakistan time.
 
 **If the times look wrong.** Check them against the clock on the machine
 running Mini-SIEM first. Events are recorded on the monitored host's clock and
@@ -206,7 +192,7 @@ The ten most recent findings, newest first:
 
 | Column | Meaning |
 |---|---|
-| Time | When the scan noticed, in PKT. |
+| Time | When the scan noticed, in PHT. |
 | Host | The machine the file lives on. |
 | Change | `modified`, `appeared` or `deleted`. |
 | File | Full path. |
@@ -223,7 +209,7 @@ Windows host, newest first:
 
 | Column | Meaning |
 |---|---|
-| **Time** | When Windows recognised the device, in your local time zone. |
+| **Time** | When Windows recognised the device, in Philippine time (PHT). |
 | **Host** | The monitored machine the device was plugged into. |
 | **User** | The account that was signed in at the time. |
 | **Device** | The device's own description, e.g. *SanDisk Cruzer Blade USB Device*. |
@@ -297,15 +283,17 @@ inspected.
 
 ### Importing sample logs
 
-First choose a **Target host** — imported events are attributed to it. Then
-use one of the four tabs:
+First choose a **Target host** — imported and generated test events are
+attributed to it. These options create sample events for parser/detection
+testing and demonstration; they do not provide or enable live monitoring.
+Then use one of the four tabs:
 
 | Tab | Use |
 |---|---|
-| **Bundled samples** | Import one of the sample files shipped in `samples/`. The quickest route to a working demonstration. |
-| **Upload a file** | Import your own Linux `auth.log`, Windows Security CSV export, or JSON. Format is detected automatically. |
-| **Paste log text** | Paste a few log lines directly — handy for showing the parser live. |
-| **Generate** | Produce a synthetic burst of failed logins from a chosen source IP, with no input file at all. |
+| **Bundled samples** | Import synthetic log files shipped in `samples/`; source addresses are reserved for documentation. |
+| **Upload a file** | Test parsing with Linux `auth.log` text, a Windows Security CSV export, or normalized JSON. Format is detected automatically. |
+| **Paste log text** | Parse and import pasted log lines as test events. |
+| **Generate** | Produce synthetic failed logins from a chosen source IP to demonstrate detection, without a file or live collection. |
 
 After an import, a result panel reports how many events were parsed, stored
 and skipped as duplicates, which Parquet file retains the raw copy, and how

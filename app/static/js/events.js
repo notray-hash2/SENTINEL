@@ -345,7 +345,7 @@ function render(events) {
         createEl('span', ['badge', ...eventTypeClasses(event.event_type)],
             event.event_type, typeCell);
 
-        createEl('td', ['font-monospace', 'small'], event.source_ip || '-', row);
+        createEl('td', ['font-monospace', 'small'], event.source_ip || 'Unknown', row);
         createEl('td', ['small'], event.username || '-', row);
         const httpMetadata = [
             event.http_method,

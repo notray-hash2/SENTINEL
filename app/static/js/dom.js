@@ -76,39 +76,32 @@ export function severityBadge(severity, parent) {
  * The timezone every stored time is rendered against.
  *
  * The API always sends UTC. base.html publishes the configured zone in a
- * <meta> tag; it is Asia/Karachi by default, so the dashboard reads in
- * Pakistan Standard Time no matter how the machine looking at it happens to
- * be configured. Blank means "use this machine's own timezone", which is what
- * MINISIEM_DISPLAY_TIMEZONE=local selects.
+ * <meta> tag; it is Asia/Manila, so every page reads in Philippine time no
+ * matter how the machine looking at it happens to be configured.
  *
- * An unrecognised zone name falls back to the machine's own rather than
- * throwing, because a typo in a configuration file must not blank out every
- * timestamp on the dashboard.
+ * Missing or unrecognised configuration still falls back to Asia/Manila,
+ * never to the viewing machine's timezone.
  */
 const DISPLAY_TIMEZONE = (() => {
     const configured = document
         .querySelector('meta[name="display-timezone"]')?.content?.trim();
-    if (!configured) return undefined;
+    if (!configured) return 'Asia/Manila';
     try {
         new Intl.DateTimeFormat(undefined, { timeZone: configured });
         return configured;
     } catch (err) {
-        console.warn(`Unknown display timezone "${configured}"; using this machine's.`);
-        return undefined;
+        console.warn(`Unknown display timezone "${configured}"; using Asia/Manila.`);
+        return 'Asia/Manila';
     }
 })();
 
 /**
  * Abbreviations the browser does not know.
  *
- * Intl renders Asia/Karachi as "GMT+5", which is correct but is not what a
- * Pakistani reader calls it, and a report that says "GMT+5" invites the
- * question of whether the developer simply never set the timezone. CLDR has
- * no abbreviation for these zones, so the few that matter here are named
- * explicitly and everything else keeps the browser's own label.
+ * CLDR may render Asia/Manila as "GMT+8". Use the familiar Philippine
+ * abbreviation instead, and keep other configured zones' browser labels.
  */
 const ZONE_ABBREVIATIONS = {
-    'Asia/Karachi': 'PKT',
     'Asia/Manila': 'PHT',
     'Asia/Kolkata': 'IST',
     'Asia/Dhaka': 'BST',
@@ -116,9 +109,7 @@ const ZONE_ABBREVIATIONS = {
     UTC: 'UTC',
 };
 
-// "22 Aug 2026, 01:35:42" — day-first, because that is how a date is written
-// in Pakistan, and a fixed en-GB locale so the dashboard reads the same way
-// on every machine rather than following the browser's regional settings.
+// Use a fixed locale so every page reads the same way on every machine.
 const TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
     timeZone: DISPLAY_TIMEZONE,
     day: '2-digit', month: 'short', year: 'numeric',
@@ -136,7 +127,7 @@ function parseUtc(value) {
 }
 
 /**
- * Format an API timestamp (UTC) for display, e.g. "22 Aug 2026, 01:35:42 PKT".
+ * Format an API timestamp (UTC) for display, e.g. "22 Aug 2026, 04:35:42 PHT".
  *
  * The zone abbreviation is part of the string rather than a note somewhere
  * else on the page, because a time without its zone is not evidence: an
@@ -183,7 +174,7 @@ export function hostCell(name, detail, row) {
     return cell;
 }
 
-/** A short name for the zone times are shown in, e.g. "PKT". */
+/** A short name for the zone times are shown in, e.g. "PHT". */
 export function displayTimeZoneLabel() {
     const named = ZONE_ABBREVIATIONS[DISPLAY_TIMEZONE];
     if (named) return named;

@@ -6,6 +6,7 @@ Covers deliverable D-04: schema for users, hosts, threat IPs, events and alerts.
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
+import ipaddress
 import json
 
 from flask_login import UserMixin
@@ -619,7 +620,10 @@ class Event(db.Model):
             'host_name': self.host.hostname if self.host else 'Unknown Host',
             'timestamp': _fmt(self.timestamp),
             'event_type': self.event_type,
-            'source_ip': self.source_ip,
+            'source_ip': (
+                _valid_ip_or_none(self.source_ip)
+                if self.origin == 'EXTERNAL' else self.source_ip
+            ),
             'username': self.username,
             'message': self.message,
             'device_name': self.device_name,
@@ -772,3 +776,13 @@ def _fmt(value):
     if not value:
         return None
     return value.strftime('%Y-%m-%d %H:%M:%S')
+
+
+def _valid_ip_or_none(value):
+    """Hide legacy non-IP external source labels without changing stored rows."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        return None

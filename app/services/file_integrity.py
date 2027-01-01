@@ -31,7 +31,7 @@ looking at.
 is read from the watched machine, which keeps it in *its own* local time, so
 each scanner converts to UTC on the host that owns the clock -- the same rule
 `log_collector` follows for event times, and for the same reason: everything
-downstream stores naive UTC and the dashboard converts once, to Pakistan
+downstream stores naive UTC and the dashboard converts once, to Philippine
 time, for display.
 """
 import hashlib

@@ -39,7 +39,10 @@ MONTHS = {
 
 # Timestamp at the start of a log line, in either syslog or ISO form.
 SYSLOG_TS = re.compile(r'^([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+')
-ISO_TS = re.compile(r'^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})')
+ISO_TS = re.compile(
+    r'^(\d{4}-\d{2}-\d{2})[T ]'
+    r'(\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)'
+)
 
 # sshd message patterns. Ordered most specific first: "Failed password for
 # invalid user bob" must be classified as an invalid user, not a failed password.
@@ -298,7 +301,10 @@ class SampleLoader:
         """
         match = ISO_TS.match(line)
         if match:
-            timestamp = datetime.fromisoformat(f"{match.group(1)} {match.group(2)}")
+            timestamp_text = match.group(2).replace('Z', '+00:00')
+            timestamp = datetime.fromisoformat(
+                f"{match.group(1)} {timestamp_text}"
+            )
             return timestamp, line[match.end():].strip()
 
         match = SYSLOG_TS.match(line)

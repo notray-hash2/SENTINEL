@@ -26,7 +26,8 @@ ideas: log collection, normalization, correlation, and alerting.
   Event IDs 4625, 4624, the account-management set, and 6416).
 - **Sample log import** — upload or paste Linux `auth.log` text, a Windows
   Security CSV export or JSON, or generate synthetic events, so the whole
-  system can be demonstrated with no target machine at all.
+  system can be tested and demonstrated with no target machine at all. These
+  sample imports do not provide live monitoring.
 - **Forensic retention** — raw events are archived to columnar Parquet files
   before analysis, so evidence survives even if alerts are cleared.
 - **USB device detection** — spots removable storage plugged into a monitored
@@ -54,9 +55,9 @@ ideas: log collection, normalization, correlation, and alerting.
   / off). A single indicator states whether the page is current, and a failed
   refresh keeps the last good data on screen and dims it instead of blanking
   the tables.
-- **Pakistan Standard Time** — everything is stored in UTC so hosts in
-  different timezones can be correlated, and displayed as PKT with the zone
-  written into every timestamp (`22 Aug 2026, 01:35:42 PKT`).
+- **Philippine time** — everything is stored in UTC so hosts in different
+  timezones can be correlated, and displayed in Asia/Manila (PHT, UTC+08:00)
+  with the zone written into every timestamp (`22 Aug 2026, 04:35:42 PHT`).
 - **Dashboard** — security overview cards, a Collecting → Processing →
   Detecting → Alerting activity strip built from real counts, Chart.js charts
   (failure trend, severity split, alerts per rule), top attacking IPs, file

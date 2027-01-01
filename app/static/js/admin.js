@@ -287,10 +287,10 @@ function renderHostRow(host) {
 
     // Health first: it is the thing an operator looks for.
     const statusStyles = {
-        ONLINE: ['bg-success', '🟢 online'],
-        DEGRADED: ['bg-warning text-dark', '🟡 degraded'],
-        OFFLINE: ['bg-danger', '🔴 offline'],
-        UNKNOWN: ['bg-secondary', '⚪ not yet contacted'],
+        ONLINE: ['bg-success', 'online'],
+        DEGRADED: ['bg-warning text-dark', 'degraded'],
+        OFFLINE: ['bg-danger', 'offline'],
+        UNKNOWN: ['bg-secondary', 'not yet contacted'],
     };
     const [statusClass, statusLabel] = statusStyles[host.status] || statusStyles.UNKNOWN;
     const statusBadge = createEl('span',
@@ -321,8 +321,6 @@ function renderHostRow(host) {
     if (host.description) {
         createEl('small', ['d-block', 'text-muted', 'text-truncate'], host.description, info);
     }
-    createEl('small', ['d-block', 'text-muted'],
-        `${host.event_count} events · ${host.alert_count} alerts`, info);
 
     renderPollingControl(host, info);
     renderIntegritySummary(host, info);

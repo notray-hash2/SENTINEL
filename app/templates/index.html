@@ -1,36 +1,32 @@
 {% extends "base.html" %}
 
-{% block title %}Dashboard - Mini-SIEM{% endblock %}
+{% block title %}Dashboard - SENTINEL{% endblock %}
 
 {% block content %}
-<section class="py-4">
-  <div class="container-xl">
+<section>
+  <div class="container">
 
     <!-- ================= PAGE HEADER + LIVE CONTROLS ================= -->
-    <div class="page-head mb-4">
+    <div class="page-head">
       <div>
-        <h1 class="page-title mb-1">Security Operations</h1>
-        <p class="page-subtitle mb-0">
-          Centralised monitoring, detection and file integrity for the lab.
+        <h1 class="page-title">Security Operations</h1>
+        <p class="page-subtitle">
+          Monitoring, detection and file integrity in one place.
         </p>
       </div>
 
       <div class="live-bar">
         <!-- Whether *this page* is updating itself. Distinct from the
-             collector badge below it, which is about the server. -->
+             collector badge beside it, which is about the server. -->
         <span id="liveIndicator" class="live-pill" data-state="working">
           <span class="live-dot"></span><span class="live-text">Connecting…</span>
         </span>
 
-        <span class="live-meta">
-          Last updated <span id="lastUpdated" class="mono">–</span>
-        </span>
-
-        <label class="live-meta" for="refreshInterval">Refresh</label>
+        <label class="visually-hidden" for="refreshInterval">Refresh every</label>
         <select id="refreshInterval" class="form-select form-select-sm live-select"
                 aria-label="How often this page refreshes itself"></select>
 
-        <button id="refreshDashboard" class="btn btn-sm btn-outline-info"
+        <button id="refreshDashboard" class="btn btn-sm btn-primary"
                 title="Fetch everything again now">Refresh</button>
       </div>
     </div>
@@ -38,74 +34,123 @@
     <!-- Whether the *server* is collecting on its own, and in which timezone
          times are being read. An empty dashboard means something different
          when nothing is being collected. -->
-    <div id="liveStatus" class="d-flex align-items-center gap-2 flex-wrap mb-4"></div>
+    <div class="status-line">
+      <div id="liveStatus" class="status-chips"></div>
+      <span class="live-meta">
+        Last updated <span id="lastUpdated" class="mono">–</span>
+      </span>
+    </div>
 
-    <!-- ================= SECURITY OVERVIEW (FR-08) ================= -->
-    <h2 class="section-title">Security overview</h2>
-    <div class="row g-3 mb-4" id="statCards">
-        <div class="col-6 col-xl">
-          <div class="metric metric--info h-100">
-            <div class="metric-label">Monitored Hosts</div>
-            <div class="metric-value" data-stat="hosts">–</div>
-            <div class="metric-foot">
-              <span class="dot dot--ok"></span><span data-stat="hosts_online">0</span> online
-              <span class="dot dot--bad ms-2"></span><span data-stat="hosts_offline">0</span> offline
+    <!-- ================= OVERVIEW: CARDS + RIGHT PANEL (FR-08) ================= -->
+    <div class="overview">
+      <div class="overview-main" id="statCards">
+
+        <div class="hero">
+          <div>
+            <div class="metric-label">Total alerts</div>
+            <div class="hero-value" data-stat="alerts">–</div>
+            <div class="hero-note"><span data-stat="alerts_24h">0</span> raised in the last 24 hours</div>
+          </div>
+          <div class="hero-foot">
+            <a href="{{ url_for('ui.alerts') }}" class="btn btn-light">Review alerts</a>
+            <span class="hero-tag"><span data-stat="unacknowledged">0</span> unreviewed</span>
+          </div>
+        </div>
+
+        <div class="metric metric--danger">
+          <div class="metric-label">High severity</div>
+          <div class="metric-value" data-stat="high_alerts">–</div>
+          <div class="metric-foot">
+            <span class="tag tag--bad"><span data-stat="banned_ips">0</span> banned IPs</span>
+          </div>
+        </div>
+
+        <div class="metric">
+          <div class="metric-label">Events collected</div>
+          <div class="metric-value" data-stat="events">–</div>
+          <div class="metric-foot">
+            <span class="tag tag--info"><span data-stat="events_24h">0</span> in 24h</span>
+          </div>
+        </div>
+
+        <div class="metric metric--third">
+          <div class="metric-label">Monitored hosts</div>
+          <div class="metric-value" data-stat="hosts">–</div>
+          <div class="metric-foot">
+            <span><span class="dot dot--ok"></span><span data-stat="hosts_online">0</span> online</span>
+            <span><span class="dot dot--bad"></span><span data-stat="hosts_offline">0</span> offline</span>
+          </div>
+        </div>
+
+        <div class="metric metric--third">
+          <div class="metric-label">Logins</div>
+          <div class="metric-value">
+            <span class="text-ok" data-stat="successful_logins">–</span><span
+              class="metric-sep">/</span><span class="text-bad" data-stat="failed_logins">–</span>
+          </div>
+          <div class="metric-foot">successful / failed</div>
+        </div>
+
+        <div class="metric metric--third">
+          <div class="metric-label">File integrity</div>
+          <div class="metric-value" data-stat="fim_changes">–</div>
+          <!-- Both numbers matter: no changes across no watched paths is
+               not the same finding as no changes across forty. -->
+          <div class="metric-foot">
+            <span><span data-stat="fim_changes_24h">0</span> in 24h</span>
+            <span><span data-stat="watched_paths">0</span> paths watched</span>
+          </div>
+        </div>
+
+        <div class="panel card-timeline">
+          <div class="panel-head">
+            <h2 class="panel-title">Authentication failures</h2>
+            <span class="panel-note">Last 7 days</span>
+          </div>
+          <div class="panel-body">
+            <div class="chart-box"><canvas id="timelineChart"></canvas></div>
+          </div>
+        </div>
+
+        <div class="panel card-severity">
+          <div class="panel-head"><h2 class="panel-title">Alerts by severity</h2></div>
+          <div class="panel-body severity-body">
+            <div class="donut">
+              <canvas id="severityChart"></canvas>
+              <div class="donut-total"><small>Total</small><strong data-stat="alerts">–</strong></div>
             </div>
+            <ul class="severity-legend" id="severityLegend"></ul>
           </div>
         </div>
-        <div class="col-6 col-xl">
-          <div class="metric metric--accent h-100">
-            <div class="metric-label">Events Collected</div>
-            <div class="metric-value" data-stat="events">–</div>
-            <div class="metric-foot"><span data-stat="events_24h">0</span> in last 24h</div>
+      </div>
+
+      <!-- Right panel: who is attacking, and what was just detected -->
+      <aside class="panel overview-side" aria-label="Attackers and recent alerts">
+        <div class="overview-side-inner">
+          <div class="panel-head"><h2 class="panel-title">Top attacking IPs</h2></div>
+          <ul class="ip-list" id="topSources">
+            <li class="text-muted small">Loading…</li>
+          </ul>
+
+          <div class="panel-head">
+            <h2 class="panel-title">Recent alerts</h2>
+            <a href="{{ url_for('ui.alerts') }}" class="panel-link">See all</a>
           </div>
+          <ul class="alert-list" id="alertsBody" tabindex="0" aria-label="Recent alerts">
+            <li class="text-muted small">Loading…</li>
+          </ul>
         </div>
-        <div class="col-6 col-xl">
-          <div class="metric metric--warn h-100">
-            <div class="metric-label">Authentication</div>
-            <div class="metric-value">
-              <span class="text-ok" data-stat="successful_logins">–</span><span
-                class="metric-sep">/</span><span class="text-warn" data-stat="failed_logins">–</span>
-            </div>
-            <div class="metric-foot">successful / failed</div>
-          </div>
-        </div>
-        <div class="col-6 col-xl">
-          <div class="metric metric--warn h-100">
-            <div class="metric-label">Total Alerts</div>
-            <div class="metric-value" data-stat="alerts">–</div>
-            <div class="metric-foot"><span data-stat="unacknowledged">0</span> unreviewed</div>
-          </div>
-        </div>
-        <div class="col-6 col-xl">
-          <div class="metric metric--danger h-100">
-            <div class="metric-label">High Severity</div>
-            <div class="metric-value text-bad" data-stat="high_alerts">–</div>
-            <div class="metric-foot"><span data-stat="banned_ips">0</span> banned IPs</div>
-          </div>
-        </div>
-        <div class="col-6 col-xl">
-          <div class="metric metric--fim h-100">
-            <div class="metric-label">File Integrity</div>
-            <div class="metric-value" data-stat="fim_changes">–</div>
-            <!-- Both numbers matter: no changes across no watched paths is
-                 not the same finding as no changes across forty. -->
-            <div class="metric-foot">
-              <span data-stat="fim_changes_24h">0</span> in 24h ·
-              <span data-stat="watched_paths">0</span> paths watched
-            </div>
-          </div>
-        </div>
+      </aside>
     </div>
 
     <!-- ================= SYSTEM ACTIVITY PIPELINE ================= -->
     <!-- What the SIEM is actually doing, stage by stage. Every number here is
          read from the database, so a stage that is not running shows zero
          rather than an encouraging animation. -->
-    <div class="panel mb-4">
+    <div class="panel">
       <div class="panel-head">
-        <h6 class="panel-title">System activity</h6>
-        <small class="panel-note">Live counts from the last 24 hours</small>
+        <h2 class="panel-title">System activity</h2>
+        <span class="panel-note">Live counts from the last 24 hours</span>
       </div>
       <div class="panel-body">
         <ol class="pipeline" id="pipelineStrip">
@@ -133,141 +178,106 @@
       </div>
     </div>
 
-    <!-- ============= MONITORED HOST OVERVIEW ============= -->
-    <h2 class="section-title">Host monitoring</h2>
-    <div class="panel mb-4">
-      <div class="panel-head">
-        <h6 class="panel-title">Monitored hosts</h6>
-        <a href="{{ url_for('ui.config') }}" class="btn btn-sm btn-outline-secondary">Manage</a>
-      </div>
-      <div class="panel-body p-0">
+    <!-- ============= MONITORED HOSTS + ALERTS BY RULE ============= -->
+    <div class="split split--wide-left">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Monitored hosts</h2>
+          {% if current_user.is_admin() %}<a href="{{ url_for('ui.config') }}" class="panel-link">Manage</a>{% endif %}
+        </div>
         <div class="table-responsive">
-          <table class="table table-sm table-hover mb-0 align-middle">
+          <table class="table table-hover align-middle">
             <thead>
               <tr>
-                <th>Status</th><th>Host</th><th>OS</th>
+                <th>Host</th><th>Status</th>
                 <th>Collection</th><th>USB audit</th>
                 <th class="text-end">Events</th>
                 <th class="text-end">Alerts</th><th>Last collected</th>
               </tr>
             </thead>
             <tbody id="hostOverviewBody">
-              <tr><td colspan="8" class="text-center text-muted py-3">Loading…</td></tr>
+              <tr><td colspan="7" class="text-center text-muted py-3">Loading…</td></tr>
             </tbody>
           </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2 class="panel-title">Alerts by detection rule</h2></div>
+        <div class="panel-body">
+          <div class="chart-box chart-box--rules"><canvas id="ruleChart"></canvas></div>
         </div>
       </div>
     </div>
 
     <!-- ============= MITRE ATT&CK COVERAGE ============= -->
-    <h2 class="section-title">Threat coverage</h2>
-    <div class="panel mb-4">
+    <div class="panel">
       <div class="panel-head">
-        <h6 class="panel-title">MITRE ATT&amp;CK coverage</h6>
-        <small class="panel-note" id="attackSummary">Loading…</small>
+        <h2 class="panel-title">MITRE ATT&amp;CK coverage</h2>
+        <span class="panel-note" id="attackSummary">Loading…</span>
       </div>
       <div class="panel-body">
         <!-- Tactics in kill-chain order, so a stage this deployment cannot
              observe is visible as a gap rather than an absence. -->
         <div class="tactic-strip" id="tacticStrip"></div>
       </div>
-      <div class="panel-body p-0 border-top">
-        <div class="table-responsive">
-          <table class="table table-sm table-hover mb-0 align-middle">
-            <thead>
-              <tr>
-                <th>Rule</th><th>Detects</th><th>Technique</th>
-                <th>Tactic</th>
-                <th class="text-end">Alerts</th><th>Last seen</th>
-              </tr>
-            </thead>
-            <tbody id="attackBody">
-              <tr><td colspan="6" class="text-center text-muted py-3">Loading…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <!-- ================= CHARTS ================= -->
-    <h2 class="section-title">Detection statistics</h2>
-    <div class="row g-3 mb-4">
-      <div class="col-lg-7">
-        <div class="panel h-100">
-          <div class="panel-head"><h6 class="panel-title">Authentication failures (last 7 days)</h6></div>
-          <div class="panel-body">
-            <canvas id="timelineChart" height="120"></canvas>
-          </div>
-        </div>
-      </div>
-      <div class="col-lg-5">
-        <div class="panel h-100">
-          <div class="panel-head"><h6 class="panel-title">Alerts by severity</h6></div>
-          <div class="panel-body d-flex align-items-center justify-content-center">
-            <canvas id="severityChart" height="160"></canvas>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="row g-3 mb-4">
-      <div class="col-lg-7">
-        <div class="panel h-100">
-          <div class="panel-head"><h6 class="panel-title">Alerts by detection rule</h6></div>
-          <div class="panel-body">
-            <canvas id="ruleChart" height="150"></canvas>
-          </div>
-        </div>
-      </div>
-      <div class="col-lg-5">
-        <div class="panel h-100">
-          <div class="panel-head"><h6 class="panel-title">Top attacking source IPs</h6></div>
-          <div class="panel-body p-0">
-            <ul class="list-group list-group-flush" id="topSources">
-              <li class="list-group-item text-muted small">Loading…</li>
-            </ul>
-          </div>
-        </div>
+      <div class="table-responsive table-scroll" tabindex="0" role="region" aria-label="Detection rules">
+        <table class="table table-hover align-middle">
+          <thead>
+            <tr>
+              <th>Rule</th><th>Detects</th><th>Technique</th>
+              <th>Tactic</th>
+              <th class="text-end">Alerts</th><th>Last seen</th>
+            </tr>
+          </thead>
+          <tbody id="attackBody">
+            <tr><td colspan="6" class="text-center text-muted py-3">Loading…</td></tr>
+          </tbody>
+        </table>
       </div>
     </div>
 
     <!-- ============= FILE INTEGRITY (R-10) ============= -->
-    <h2 class="section-title">File integrity</h2>
-    <div class="panel mb-4">
+    <div class="panel">
       <div class="panel-head">
-        <h6 class="panel-title">File integrity changes</h6>
-        <small class="panel-note">Watched files that stopped matching their recorded SHA-256</small>
+        <h2 class="panel-title">File integrity changes</h2>
+        <span class="panel-note">Watched files that stopped matching their recorded SHA-256</span>
       </div>
-      <div class="panel-body p-0">
-        <div class="table-responsive">
-          <table class="table table-sm table-hover mb-0 align-middle">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Host</th>
-                <th>Change</th>
-                <th>File</th>
-                <th>Previous hash</th>
-                <th>New hash</th>
-              </tr>
-            </thead>
-            <tbody id="integrityBody">
-              <tr><td colspan="6" class="text-center text-muted py-3">Loading…</td></tr>
-            </tbody>
-          </table>
-        </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Host</th>
+              <th>Change</th>
+              <th>File</th>
+              <th>Previous hash</th>
+              <th>New hash</th>
+            </tr>
+          </thead>
+          <tbody id="integrityBody">
+            <tr><td colspan="6" class="text-center text-muted py-3">Loading…</td></tr>
+          </tbody>
+        </table>
       </div>
     </div>
 
-    <!-- ============= REMOVABLE MEDIA (Event 6416) ============= -->
-    <div class="panel mb-4">
-      <div class="panel-head">
-        <h6 class="panel-title">Recent USB devices</h6>
-        <small class="panel-note">Requires Plug and Play auditing on the monitored host</small>
+    <!-- ============= HOST CONTROLS + REMOVABLE MEDIA (Event 6416) ============= -->
+    <div class="split">
+      <div class="panel">
+        <div class="panel-head"><h2 class="panel-title">Host controls</h2></div>
+        <div id="hostsContainer" class="tile-list">
+          <p class="text-muted small mb-0">Loading hosts…</p>
+        </div>
       </div>
-      <div class="panel-body p-0">
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Recent USB devices</h2>
+          <span class="panel-note">Needs Plug and Play auditing</span>
+        </div>
         <div class="table-responsive">
-          <table class="table table-sm table-hover mb-0 align-middle">
+          <table class="table table-hover align-middle">
             <thead>
               <tr>
                 <th>Time</th>
@@ -279,43 +289,6 @@
             <tbody id="usbBody">
               <tr><td colspan="4" class="text-center text-muted py-3">Loading…</td></tr>
             </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <!-- ================= PER-HOST CONTROLS ================= -->
-    <h2 class="section-title">Host controls</h2>
-    <div id="hostsContainer" class="list-group panel mb-4">
-        <div class="text-center py-5 text-muted">
-            <div class="spinner-border text-info mb-2" role="status"></div>
-            <p class="mb-0">Loading hosts…</p>
-        </div>
-    </div>
-
-    <!-- ================= RECENT ALERTS ================= -->
-    <div class="d-flex justify-content-between align-items-center mb-2">
-      <h2 class="section-title mb-0">Recent alerts</h2>
-      <a href="{{ url_for('ui.alerts') }}" class="btn btn-sm btn-outline-danger">View all alerts</a>
-    </div>
-    <div class="panel">
-      <div class="panel-body p-0">
-        <div class="table-responsive">
-          <table class="table table-hover mb-0 align-middle">
-              <thead>
-                  <tr>
-                      <th>Severity</th>
-                      <th>Time</th>
-                      <th>Rule</th>
-                      <th>Technique</th>
-                      <th>Host</th>
-                      <th>Source IP</th>
-                      <th>Message</th>
-                  </tr>
-              </thead>
-              <tbody id="alertsBody">
-                  <tr><td colspan="7" class="text-center py-3 text-muted">Loading…</td></tr>
-              </tbody>
           </table>
         </div>
       </div>

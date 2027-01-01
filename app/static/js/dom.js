@@ -109,6 +109,7 @@ const DISPLAY_TIMEZONE = (() => {
  */
 const ZONE_ABBREVIATIONS = {
     'Asia/Karachi': 'PKT',
+    'Asia/Manila': 'PHT',
     'Asia/Kolkata': 'IST',
     'Asia/Dhaka': 'BST',
     'Asia/Kabul': 'AFT',
@@ -160,6 +161,26 @@ export function formatTimeShort(value) {
     if (!value) return '-';
     const parsed = parseUtc(value);
     return parsed ? TIME_FORMAT.format(parsed) : value;
+}
+
+/**
+ * A table cell with the date above the time, so wide tables keep room for
+ * the message column. The text is the same as formatTime gives.
+ */
+export function timeCell(value, row) {
+    const cell = createEl('td', ['small', 'time-cell'], '', row);
+    const [date, time] = formatTime(value).split(', ');
+    createEl('div', [], date, cell);
+    if (time) createEl('div', ['text-muted'], time, cell);
+    return cell;
+}
+
+/** A host name with a smaller second line under it. */
+export function hostCell(name, detail, row) {
+    const cell = createEl('td', ['small'], '', row);
+    createEl('div', ['fw-semibold'], name, cell);
+    if (detail) createEl('div', ['tech-name'], detail, cell);
+    return cell;
 }
 
 /** A short name for the zone times are shown in, e.g. "PKT". */

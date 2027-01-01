@@ -1,18 +1,18 @@
 {% extends "base.html" %}
-{% block title %}Configuration - Mini-SIEM{% endblock %}
+{% block title %}Administration - SENTINEL{% endblock %}
 {% block content %}
 
 <section class="py-4">
     <div class="container">
         <div class="mb-4">
           <h1 class="page-title mb-0">Administration</h1>
-          <small class="text-muted">
-            Manage monitored hosts and the Threat Intelligence IP registry.
+          <small class="page-subtitle">
+            Manage monitored hosts, the IP registry and external integrations.
           </small>
         </div>
 
         <!-- ================= HOSTS SECTION (FR-03) ================= -->
-        <h4 class="mb-3">Host Management</h4>
+        <h2 class="block-title mb-3">Host Management</h2>
         <div class="row mb-5 g-3">
             <div class="col-lg-5">
                 <div class="panel h-100">
@@ -87,7 +87,7 @@
                 <div class="panel h-100">
                     <div class="panel-head">
                         <h6 class="panel-title">Monitored hosts</h6>
-                        <button id="refreshHostsBtn" class="btn btn-sm btn-outline-light py-0">Refresh</button>
+                        <button id="refreshHostsBtn" class="btn btn-sm btn-outline-secondary">Refresh</button>
                     </div>
                     <!-- Automatic collection is a property of the whole system,
                          so it is reported once here rather than repeated on
@@ -106,15 +106,14 @@
                         </div>
                     </div>
                     <div class="panel-body p-0">
-                        <div id="hostsListAdmin" class="list-group list-group-flush"
-                             style="max-height: 340px; overflow-y: auto;"></div>
+                        <div id="hostsListAdmin" class="list-group list-group-flush scroll-list"></div>
                     </div>
                 </div>
             </div>
         </div>
 
         <!-- ================= THREAT INTEL / IP REGISTRY (FR-04) ================= -->
-        <h4 class="mb-3">Threat Intelligence Registry</h4>
+        <h2 class="block-title mb-3">Threat Intelligence Registry</h2>
         <div class="row g-3">
             <div class="col-lg-5">
                 <div class="panel h-100">
@@ -146,7 +145,7 @@
                                 <input type="text" id="regNotes" class="form-control form-control-sm"
                                        placeholder="Repeated SSH brute force against Lab-PC">
                             </div>
-                            <button type="submit" class="btn btn-warning btn-sm w-100">Add IP</button>
+                            <button type="submit" class="btn btn-primary btn-sm w-100">Add IP</button>
                         </form>
                     </div>
                 </div>
@@ -155,11 +154,10 @@
                 <div class="panel h-100">
                     <div class="panel-head">
                         <h6 class="panel-title">IP registry</h6>
-                        <button id="refreshIPsBtn" class="btn btn-sm btn-outline-light py-0">Refresh</button>
+                        <button id="refreshIPsBtn" class="btn btn-sm btn-outline-secondary">Refresh</button>
                     </div>
                     <div class="panel-body p-0">
-                        <div id="ipListAdmin" class="list-group list-group-flush"
-                             style="max-height: 340px; overflow-y: auto;"></div>
+                        <div id="ipListAdmin" class="list-group list-group-flush scroll-list"></div>
                     </div>
                 </div>
             </div>
@@ -167,7 +165,7 @@
 
         <!-- ================= EXTERNAL INTEGRATIONS ================= -->
         <div class="d-flex justify-content-between align-items-center mt-5 mb-3">
-            <h4 class="mb-0">Integration Management</h4>
+            <h2 class="block-title mb-0">Integration Management</h2>
             <button id="createIntegrationBtn" class="btn btn-primary btn-sm" type="button">
                 Create Integration
             </button>
@@ -175,7 +173,7 @@
         <div class="panel">
             <div class="panel-head">
                 <h6 class="panel-title">External integrations</h6>
-                <button id="refreshIntegrationsBtn" class="btn btn-sm btn-outline-light py-0" type="button">
+                <button id="refreshIntegrationsBtn" class="btn btn-sm btn-outline-secondary" type="button">
                     Refresh
                 </button>
             </div>
@@ -339,8 +337,7 @@
                 </div>
 
                 <h6 class="small text-uppercase text-muted">Watched paths</h6>
-                <div id="watchedPathList" class="list-group list-group-flush border rounded mb-3"
-                     style="max-height: 220px; overflow-y: auto;"></div>
+                <div id="watchedPathList" class="list-group list-group-flush border rounded mb-3 scroll-list scroll-list--short"></div>
 
                 <form id="watchedPathForm" class="border-top pt-3">
                     <div class="mb-2">

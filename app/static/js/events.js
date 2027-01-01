@@ -2,7 +2,7 @@
  * Log Analysis Module page: sample log import and stored event browsing.
  */
 import {
-    createEl, clearContainer, emptyRow, notify, formatTime,
+    createEl, clearContainer, emptyRow, notify, timeCell, hostCell,
     markLoaded, panelFailed, renderLivePill,
 } from './dom.js';
 import { createLiveRefresh } from './live.js';
@@ -127,7 +127,7 @@ async function populateSamples() {
 function selectedHost() {
     const value = document.getElementById('importHost').value;
     if (!value) {
-        notify('Select a target host first. Add one in the Configuration panel if the list is empty.', 'warning');
+        notify('Select a target host first. Add one in the Administration page if the list is empty.', 'warning');
         return null;
     }
     return parseInt(value, 10);
@@ -297,7 +297,7 @@ async function handleClear(event) {
 async function load({ quiet = false } = {}) {
     if (!quiet) {
         clearContainer(eventsBody);
-        emptyRow(eventsBody, 9, 'Loading…');
+        emptyRow(eventsBody, 8, 'Loading…');
     }
 
     try {
@@ -318,7 +318,7 @@ async function load({ quiet = false } = {}) {
         // connection is down; this table only stops claiming to be current.
         if (panelFailed(eventsBody)) {
             clearContainer(eventsBody);
-            emptyRow(eventsBody, 9, `Error loading events: ${err.message}`);
+            emptyRow(eventsBody, 8, `Error loading events: ${err.message}`);
         }
     }
 }
@@ -327,7 +327,7 @@ function render(events) {
     clearContainer(eventsBody);
 
     if (events.length === 0) {
-        emptyRow(eventsBody, 9, 'No events stored yet. Import a sample log above to get started.');
+        emptyRow(eventsBody, 8, 'No events stored yet. Import a sample log above to get started.');
         countLabel.textContent = '0 events';
         return;
     }
@@ -338,9 +338,8 @@ function render(events) {
     events.forEach((event) => {
         const row = createEl('tr', [], '', eventsBody);
 
-        createEl('td', ['text-nowrap', 'small'], formatTime(event.timestamp), row);
-        createEl('td', ['small'], event.application_name || '-', row);
-        createEl('td', ['small'], event.host_name, row);
+        timeCell(event.timestamp, row);
+        hostCell(event.host_name, event.application_name, row);
 
         const typeCell = createEl('td', [], '', row);
         createEl('span', ['badge', ...eventTypeClasses(event.event_type)],
@@ -354,7 +353,7 @@ function render(events) {
             event.request_path,
         ].filter(Boolean).join(' ');
         createEl('td', ['small', 'font-monospace'], httpMetadata || '-', row);
-        createEl('td', ['small', 'text-truncate'], event.message || '', row).style.maxWidth = '340px';
+        createEl('td', ['small', 'message-cell'], event.message || '', row);
         createEl('td', ['small', 'text-muted'], event.origin, row);
     });
 }

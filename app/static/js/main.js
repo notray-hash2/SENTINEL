@@ -30,7 +30,8 @@ function initTheme() {
 function applyTheme(theme, toggleBtn, htmlEl) {
     htmlEl.setAttribute('data-bs-theme', theme);
     if (toggleBtn) {
-        toggleBtn.textContent = theme === 'dark' ? '☀️ Light Mode' : '🌙 Dark Mode';
+        toggleBtn.querySelector('.theme-label').textContent =
+            theme === 'dark' ? 'Light mode' : 'Dark mode';
     }
 }
 

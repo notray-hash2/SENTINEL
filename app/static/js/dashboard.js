@@ -3,7 +3,7 @@
  */
 import {
     createEl, clearContainer, emptyRow, notify,
-    severityRowClass, severityBadge, formatTime,
+    severityBadge, formatTime, hostCell,
     displayTimeZoneLabel, displayTimeZoneName,
     markLoaded, panelFailed, renderLivePill,
 } from './dom.js';
@@ -39,6 +39,9 @@ let live = null;
 // a new canvas overlay on top of the old one.
 const charts = {};
 
+// The last Status answer for each host, by host id.
+const hostStatusBoxes = new Map();
+
 // Severity palette, reused by both the doughnut and the rule chart. Read from
 // the stylesheet rather than repeated here, so the amber in a chart is the
 // same amber as the badge beside it — two palettes drifting apart is how a
@@ -61,7 +64,8 @@ function readPalette() {
         low: token('--siem-low', '#38bdf8'),
         medium: token('--siem-medium', '#f59e0b'),
         high: token('--siem-high', '#ef4444'),
-        accent: token('--siem-accent', '#22d3ee'),
+        accent: token('--siem-accent', '#1a6dff'),
+        accentSoft: token('--siem-accent-soft', 'rgba(26, 109, 255, 0.16)'),
         grid: token('--siem-grid', 'rgba(148, 163, 184, 0.18)'),
         muted: token('--siem-text-muted', '#94a3b8'),
     };
@@ -210,7 +214,7 @@ async function refreshLiveStatus() {
             const chip = statusChip('idle', 'Collector', 'manual');
             chip.title = status.detail
                 || 'No host is being collected from automatically. Switch it on '
-                   + 'per host on the Configuration page.';
+                   + 'per host on the Administration page.';
         }
 
         setPipelineStage('collect', polled);
@@ -281,10 +285,10 @@ async function refreshHostOverview() {
     if (!hostOverviewBody) return;
 
     const statusStyles = {
-        ONLINE: ['bg-success', '🟢 online'],
-        DEGRADED: ['bg-warning text-dark', '🟡 degraded'],
-        OFFLINE: ['bg-danger', '🔴 offline'],
-        UNKNOWN: ['bg-secondary', '⚪ unknown'],
+        ONLINE: ['bg-success', 'online'],
+        DEGRADED: ['bg-warning text-dark', 'degraded'],
+        OFFLINE: ['bg-danger', 'offline'],
+        UNKNOWN: ['bg-secondary', 'unknown'],
     };
 
     // Whether the host can report USB devices at all. DISABLED and UNKNOWN
@@ -303,19 +307,19 @@ async function refreshHostOverview() {
         clearContainer(hostOverviewBody);
 
         if (hosts.length === 0) {
-            emptyRow(hostOverviewBody, 8, 'No hosts configured yet.');
+            emptyRow(hostOverviewBody, 7, 'No hosts configured yet.');
             return;
         }
 
         hosts.forEach((host) => {
             const row = createEl('tr', [], '', hostOverviewBody);
+            hostCell(host.hostname, host.os_type === 'WINDOWS' ? 'Windows'
+                : host.os_type === 'LINUX' ? 'Linux' : host.os_type, row);
             const [cls, label] = statusStyles[host.status] || statusStyles.UNKNOWN;
 
             const statusCell = createEl('td', [], '', row);
             createEl('span', ['badge', ...cls.split(' ')], label, statusCell);
 
-            createEl('td', ['fw-semibold'], host.hostname, row);
-            createEl('td', ['small'], host.os_type || '-', row);
             createEl('td', ['small', 'text-muted'], host.collection_method, row);
 
             const usbCell = createEl('td', [], '', row);
@@ -333,7 +337,7 @@ async function refreshHostOverview() {
     } catch (err) {
         if (panelFailed(hostOverviewBody)) {
             clearContainer(hostOverviewBody);
-            emptyRow(hostOverviewBody, 8, `Could not load host status: ${err.message}`);
+            emptyRow(hostOverviewBody, 7, `Could not load host status: ${err.message}`);
         }
     }
 }
@@ -399,12 +403,12 @@ async function refreshCharts() {
         renderChart('timelineChart', {
             type: 'line',
             data: {
-                labels: timeline.labels,
+                labels: timeline.labels.map(shortDay),
                 datasets: [{
                     label: 'Authentication failures',
                     data: timeline.counts,
                     borderColor: COLORS.accent,
-                    backgroundColor: 'rgba(34, 211, 238, 0.14)',
+                    backgroundColor: COLORS.accentSoft,
                     fill: true,
                     tension: 0.3,
                     pointRadius: 3,
@@ -421,16 +425,19 @@ async function refreshCharts() {
                     data: severity.counts,
                     backgroundColor: [COLORS.low, COLORS.medium, COLORS.high],
                     borderWidth: 0,
+                    borderRadius: 8,
+                    spacing: 3,
                 }],
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                plugins: {
-                    legend: { position: 'bottom', labels: { color: COLORS.muted } },
-                },
+                cutout: '76%',
+                // The legend is drawn in HTML beside the chart, with counts.
+                plugins: { legend: { display: false } },
             },
         });
+        renderSeverityLegend(severity);
 
         renderChart('ruleChart', {
             type: 'bar',
@@ -440,14 +447,65 @@ async function refreshCharts() {
                     label: 'Alerts',
                     data: rules.counts,
                     backgroundColor: COLORS.accent,
-                    borderRadius: 4,
+                    borderRadius: 6,
+                    maxBarThickness: 12,
                 }],
             },
-            options: baseOptions({ legend: false, indexAxis: 'y' }),
+            options: ruleChartOptions(),
         });
     } catch (err) {
         console.error('Error loading chart data:', err);
     }
+}
+
+/** "2026-12-31" becomes "31 Dec", which fits under a narrow chart. */
+function shortDay(day) {
+    const parsed = new Date(`${day}T00:00:00Z`);
+    return Number.isNaN(parsed.getTime()) ? day : parsed.toLocaleDateString('en-GB', {
+        day: 'numeric', month: 'short', timeZone: 'UTC',
+    });
+}
+
+/** Counts and percentages beside the severity chart, most serious first. */
+function renderSeverityLegend(severity) {
+    const list = document.getElementById('severityLegend');
+    if (!list) return;
+
+    clearContainer(list);
+    const total = severity.counts.reduce((sum, count) => sum + count, 0);
+    severity.labels.map((label, index) => [label, severity.counts[index]])
+        .reverse()
+        .forEach(([label, count]) => {
+            const item = createEl('li', [`legend--${label.toLowerCase()}`], '', list);
+            createEl('small', [], label.charAt(0) + label.slice(1).toLowerCase(), item);
+            const share = total ? Math.round((count / total) * 100) : 0;
+            createEl('strong', [], `${count} (${share}%)`, item);
+        });
+}
+
+/** One bar per rule: every rule is named, and counts run along the bottom. */
+function ruleChartOptions() {
+    const options = baseOptions({ legend: false, indexAxis: 'y' });
+    options.scales = {
+        x: {
+            beginAtZero: true,
+            ticks: { precision: 0, color: COLORS.muted },
+            grid: { color: COLORS.grid },
+        },
+        y: {
+            grid: { display: false },
+            ticks: {
+                autoSkip: false,
+                color: COLORS.muted,
+                font: { size: 11 },
+                // Only the rule number fits; the tooltip has the full name.
+                callback(value) {
+                    return String(this.getLabelForValue(value)).split(' ')[0];
+                },
+            },
+        },
+    };
+    return options;
 }
 
 function baseOptions({ legend = true, indexAxis = 'x' } = {}) {
@@ -616,32 +674,27 @@ async function refreshTopSources() {
         clearContainer(topSources);
 
         if (sources.length === 0) {
-            createEl('li', ['list-group-item', 'text-muted', 'small'],
+            createEl('li', ['text-muted', 'small'],
                 'No attacking source IPs recorded yet.', topSources);
             return;
         }
 
         sources.forEach((source) => {
-            const item = createEl('li',
-                ['list-group-item', 'd-flex', 'justify-content-between', 'align-items-center'],
-                '', topSources);
-
-            const left = createEl('span', [], '', item);
-            createEl('span', ['font-monospace', 'me-2'], source.source_ip, left);
+            const item = createEl('li', ['tile'], '', topSources);
+            const left = createEl('span', ['tile-text'], '', item);
+            createEl('span', ['font-monospace', 'fw-semibold'], source.source_ip, left);
+            createEl('small', ['text-muted'], `${source.hits} failures`, left);
 
             let badgeClass = 'bg-secondary';
             if (source.status === 'BANNED') badgeClass = 'bg-danger';
             else if (source.status === 'TRUSTED') badgeClass = 'bg-success';
-            createEl('span', ['badge', badgeClass], source.status, left);
-
-            createEl('span', ['badge', 'bg-light', 'text-dark'],
-                `${source.hits} failures`, item);
+            createEl('span', ['badge', badgeClass], source.status, item);
         });
         markLoaded(topSources);
     } catch (err) {
         if (panelFailed(topSources)) {
             clearContainer(topSources);
-            createEl('li', ['list-group-item', 'text-muted', 'small'],
+            createEl('li', ['text-muted', 'small'],
                 `Could not load top sources: ${err.message}`, topSources);
         }
     }
@@ -678,7 +731,7 @@ async function refreshIntegrityChanges() {
                 ? `No integrity changes recorded. ${data.watched_paths} path(s) `
                   + 'are being watched and all files still match their baseline.'
                 : 'Nothing is being watched yet. Add a watched path on the '
-                  + 'Configuration page to start checking files.');
+                  + 'Administration page to start checking files.');
             return;
         }
 
@@ -770,7 +823,7 @@ async function refreshHostsList() {
 
         if (hosts.length === 0) {
             createEl('div', ['p-4', 'text-center', 'text-muted'],
-                'No hosts yet. Add one in the Configuration panel.', hostsContainer);
+                'No hosts yet. Add one in the Administration page.', hostsContainer);
             return;
         }
         hosts.forEach(renderDashboardRow);
@@ -785,34 +838,33 @@ async function refreshHostsList() {
 }
 
 function renderDashboardRow(host) {
-    const item = createEl('div', ['list-group-item', 'py-3'], '', hostsContainer);
-    const row = createEl('div', ['row', 'align-items-center', 'g-2'], '', item);
+    const item = createEl('div', ['tile', 'tile--host'], '', hostsContainer);
+    createEl('span', ['tile-icon'], host.os_type === 'LINUX' ? '🐧' : '🪟', item);
 
-    // COLUMN 1: identity
-    const colInfo = createEl('div', ['col-12', 'col-md-4', 'd-flex', 'align-items-center'], '', row);
-    createEl('span', ['fs-2', 'me-2'], host.os_type === 'LINUX' ? '🐧' : '🪟', colInfo);
-
-    const details = createEl('div', ['d-flex', 'flex-column', 'overflow-hidden'], '', colInfo);
-    createEl('div', ['fw-bold', 'text-truncate'], host.hostname, details);
+    const details = createEl('div', ['tile-text'], '', item);
+    createEl('span', ['fw-semibold'], host.hostname, details);
     createEl('small', ['text-muted', 'font-monospace'], host.ip_address, details);
     if (host.description) {
-        createEl('small', ['text-muted', 'text-truncate'], host.description, details);
+        createEl('small', ['text-muted'], host.description, details);
     }
     createEl('small', ['text-muted'],
         `${host.event_count} events · ${host.alert_count} alerts`, details);
 
-    // COLUMN 2: telemetry, filled in when Status is clicked
-    const colStatus = createEl('div', ['col-8', 'col-md-5'], '', row);
-    createEl('div', ['text-muted', 'small', 'fst-italic'], 'Click Status to poll this host.', colStatus);
+    const btnGroup = createEl('div', ['tile-actions'], '', item);
 
-    // COLUMN 3: actions
-    const colActions = createEl('div', ['col-4', 'col-md-3', 'text-end'], '', row);
-    const btnGroup = createEl('div', ['btn-group', 'btn-group-sm'], '', colActions);
+    // Telemetry, filled in when Status is clicked. The same element is reused
+    // when the page refreshes itself, so the answer stays on screen.
+    if (!hostStatusBoxes.has(host.id)) {
+        hostStatusBoxes.set(host.id, createEl('div', ['tile-status']));
+    }
+    const colStatus = hostStatusBoxes.get(host.id);
+    item.appendChild(colStatus);
 
-    const checkBtn = createEl('button', ['btn', 'btn-outline-primary'], 'Status', btnGroup);
+    const checkBtn = createEl('button', ['btn', 'btn-sm', 'btn-outline-secondary'], 'Status', btnGroup);
+    checkBtn.title = 'Ask this host for its memory, disk, CPU and uptime';
     checkBtn.addEventListener('click', () => handleCheckStatus(host, colStatus, checkBtn));
 
-    const logsBtn = createEl('button', ['btn', 'btn-outline-dark'], 'Collect', btnGroup);
+    const logsBtn = createEl('button', ['btn', 'btn-sm', 'btn-primary'], 'Collect', btnGroup);
     logsBtn.title = 'Collect logs from this host and run the detection rules';
     logsBtn.addEventListener('click', () => handleFetchLogs(host, logsBtn));
 }
@@ -896,54 +948,45 @@ async function refreshAlertsTable() {
         clearContainer(alertsBody);
 
         if (alerts.length === 0) {
-            emptyRow(alertsBody, 7, 'No alerts yet. Import sample logs from the '
-                + 'Events page to see detection in action.');
+            createEl('li', ['text-muted', 'small'], 'No alerts yet. Import sample logs '
+                + 'from the Events page to see detection in action.', alertsBody);
             return;
         }
 
-        alerts.forEach((alert) => {
-            const row = createEl('tr', [], '', alertsBody);
-            const highlight = severityRowClass(alert.severity);
-            if (highlight) row.classList.add(highlight);
-
-            // Severity leads the row. It is the first thing that decides
-            // whether the rest of the row is worth reading, and putting it
-            // last meant scanning past six columns to find out.
-            severityBadge(alert.severity, createEl('td', [], '', row));
-
-            createEl('td', ['text-nowrap', 'small'], formatTime(alert.timestamp), row);
-
-            const ruleCell = createEl('td', ['small'], '', row);
-            createEl('div', ['mono', 'fw-semibold'], alert.rule_id || '-', ruleCell);
-            if (alert.rule_name) {
-                createEl('div', ['text-muted', 'tech-name'], alert.rule_name, ruleCell);
-            }
-
-            // The ATT&CK technique, so the alert can be understood and
-            // checked by somebody who has never seen this project's rule
-            // numbering.
-            const techCell = createEl('td', ['small'], '', row);
-            if (alert.technique_id) {
-                const link = createEl('a', ['mono', 'tech-link'],
-                    alert.technique_id, techCell);
-                link.href = alert.technique_url;
-                link.target = '_blank';
-                link.rel = 'noopener noreferrer';
-                link.title = `${alert.technique_name} (${alert.tactic})`;
-                createEl('div', ['tech-name'], alert.tactic, techCell);
-            } else {
-                createEl('span', ['text-muted'], '-', techCell);
-            }
-
-            createEl('td', ['fw-semibold', 'small'], alert.host_name, row);
-            createEl('td', ['mono', 'small'], alert.source_ip || '-', row);
-            createEl('td', ['small'], alert.message, row);
-        });
+        alerts.forEach(renderAlertItem);
         markLoaded(alertsBody);
     } catch (err) {
         if (panelFailed(alertsBody)) {
             clearContainer(alertsBody);
-            emptyRow(alertsBody, 7, `Error loading alerts: ${err.message}`);
+            createEl('li', ['text-danger', 'small'],
+                `Error loading alerts: ${err.message}`, alertsBody);
         }
+    }
+}
+
+/** One alert in the right panel, with everything the old table row had. */
+function renderAlertItem(alert) {
+    const item = createEl('li', ['alert-item'], '', alertsBody);
+
+    // Severity leads. It is the first thing that decides whether the rest
+    // of the alert is worth reading.
+    const top = createEl('div', ['alert-item-top'], '', item);
+    severityBadge(alert.severity, top);
+    createEl('small', ['text-muted'], formatTime(alert.timestamp), top);
+
+    createEl('strong', [], [alert.rule_id, alert.rule_name].filter(Boolean).join(' '), item);
+    createEl('p', [], alert.message, item);
+
+    const meta = createEl('small', ['text-muted'], '', item);
+    createEl('span', [], [alert.host_name, alert.source_ip].filter(Boolean).join(' · '), meta);
+
+    // The ATT&CK technique, so the alert can be understood and checked by
+    // somebody who has never seen this project's rule numbering.
+    if (alert.technique_id) {
+        const link = createEl('a', ['mono', 'tech-link', 'ms-2'], alert.technique_id, meta);
+        link.href = alert.technique_url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.title = `${alert.technique_name} (${alert.tactic})`;
     }
 }

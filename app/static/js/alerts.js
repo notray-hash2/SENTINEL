@@ -3,7 +3,7 @@
  */
 import {
     createEl, clearContainer, emptyRow, notify,
-    severityRowClass, severityBadge, formatTime,
+    severityRowClass, severityBadge, timeCell, hostCell,
     markLoaded, panelFailed, renderLivePill,
 } from './dom.js';
 import {
@@ -118,7 +118,7 @@ function currentFilters() {
 async function load({ quiet = false } = {}) {
     if (!quiet) {
         clearContainer(alertsBody);
-        emptyRow(alertsBody, 10, 'Loading…');
+        emptyRow(alertsBody, 8, 'Loading…');
     }
 
     try {
@@ -135,7 +135,7 @@ async function load({ quiet = false } = {}) {
     } catch (err) {
         if (panelFailed(alertsBody)) {
             clearContainer(alertsBody);
-            emptyRow(alertsBody, 10, `Error loading alerts: ${err.message}`);
+            emptyRow(alertsBody, 8, `Error loading alerts: ${err.message}`);
         }
     }
 }
@@ -144,7 +144,7 @@ function render(alerts) {
     clearContainer(alertsBody);
 
     if (alerts.length === 0) {
-        emptyRow(alertsBody, 10, 'No alerts match these filters.');
+        emptyRow(alertsBody, 8, 'No alerts match these filters.');
         countLabel.textContent = '0 alerts';
         return;
     }
@@ -161,7 +161,7 @@ function render(alerts) {
         // rest of the row is worth reading.
         severityBadge(alert.severity, createEl('td', [], '', row));
 
-        createEl('td', ['text-nowrap', 'small'], formatTime(alert.timestamp), row);
+        timeCell(alert.timestamp, row);
 
         const ruleCell = createEl('td', ['small'], '', row);
         createEl('div', ['mono', 'fw-semibold'], alert.rule_id || '-', ruleCell);
@@ -181,11 +181,12 @@ function render(alerts) {
             createEl('span', ['text-muted'], '-', techCell);
         }
 
-        createEl('td', ['fw-semibold', 'small'], alert.host_name, row);
-        createEl('td', ['small'], alert.application_name || '-', row);
-        createEl('td', ['small', 'text-muted'], alert.alert_type, row);
+        // The reporting application sits under its host. The alert type
+        // repeats the rule name, so it is shown when hovering over the rule.
+        hostCell(alert.host_name, alert.application_name, row);
+        ruleCell.title = alert.alert_type || '';
         createEl('td', ['mono', 'small'], alert.source_ip || '-', row);
-        createEl('td', ['small'], alert.message, row);
+        createEl('td', ['small', 'message-cell'], alert.message, row);
 
         const actionCell = createEl('td', ['text-end'], '', row);
         const ackBtn = createEl('button',
